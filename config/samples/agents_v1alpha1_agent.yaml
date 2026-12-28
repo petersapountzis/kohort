@@ -1,0 +1,7 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: echo
+spec:
+  image: example.invalid/echo:v1
+  replicas: 2

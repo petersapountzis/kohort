@@ -1,0 +1,49 @@
+version: '3'
+
+env:
+  KUBECONFIG: '{{.HOME}}/.kube/kohort-kind'
+  PATH: '{{.ROOT_DIR}}/bin:/Applications/Docker.app/Contents/Resources/bin:{{.PATH}}'
+
+vars:
+  K: kubectl --context kind-kohort-kind --namespace default
+
+tasks:
+  default:
+    cmds: [task --list]
+  build:
+    desc: Generate manifests and build the manager
+    cmds: [make manifests build]
+  test:
+    desc: Run tests with an isolated API server and etcd
+    cmds: [make test]
+  cluster:up:
+    desc: Start or reconnect to the Kohort lab
+    cmds:
+      - |
+        if kind get clusters | grep -qx kohort-kind; then
+          kind export kubeconfig --name kohort-kind --kubeconfig "$KUBECONFIG"
+        else
+          kind create cluster --name kohort-kind --kubeconfig "$KUBECONFIG" --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
+        fi
+      - '{{.K}} get nodes'
+  cluster:down:
+    desc: Delete the lab cluster
+    prompt: Delete kohort-kind and all its workloads?
+    cmds: [kind delete cluster --name kohort-kind --kubeconfig "$KUBECONFIG"]
+  lab:
+    desc: Register the Agent API and create echo without starting a controller
+    cmds:
+      - make manifests
+      - '{{.K}} apply -f config/crd/bases'
+      - '{{.K}} wait --for=condition=Established crd/agents.agents.kohort.dev --timeout=60s'
+      - '{{.K}} apply -f config/samples/agents_v1alpha1_agent.yaml'
+      - task: inspect
+  inspect:
+    desc: Compare the stored Agent with the available workloads
+    cmds:
+      - '{{.K}} get agent echo -o yaml'
+      - '{{.K}} get deployments,replicasets,pods,services'
+  k9s:
+    desc: Explore the Kohort lab in K9s
+    interactive: true
+    cmds: [k9s --context kind-kohort-kind -n default]
