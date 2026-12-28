@@ -1,0 +1,75 @@
+package controller
+
+import (
+	"context"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	api "github.com/petersapountzis/kohort/api/v1alpha1"
+)
+
+var _ = Describe("Agent API", func() {
+	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {
+		ctx := context.Background()
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "runtime-", Namespace: "default"},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: image, Port: &port}},
+		}
+		err := k8sClient.Create(ctx, a)
+		if !valid {
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected a validation error, got %v", err)
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Runtime.Port).To(HaveValue(Equal(port)))
+	},
+		Entry("rejects an empty image", "", int32(8080), false),
+		Entry("rejects explicit zero", "echo:v1", int32(0), false),
+		Entry("accepts the first port", "echo:v1", int32(1), true),
+		Entry("accepts the last port", "echo:v1", int32(65535), true),
+		Entry("rejects ports above the limit", "echo:v1", int32(65536), false),
+	)
+
+	It("keeps desired state and controller observations independent", func() {
+		ctx := context.Background()
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "echo-", Namespace: "default"},
+			Spec: api.AgentSpec{
+				Runtime: api.AgentRuntime{Image: "example.invalid/echo:v1"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		Expect(a.Spec.Runtime.Port).To(HaveValue(Equal(int32(8080))))
+		Expect(a.Status.ReadyReplicas).To(BeNil())
+		generation := a.Generation
+
+		By("reporting zero ready Pods without changing the desired count")
+		a.Status.ObservedGeneration = generation
+		a.Status.ReadyReplicas = new(int32)
+		a.Spec.Replicas = new(int32)
+		Expect(k8sClient.Status().Update(ctx, a)).To(Succeed())
+		Expect(a.Generation).To(Equal(generation))
+		Expect(a.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		Expect(a.Status.ReadyReplicas).To(HaveValue(BeZero()))
+
+		By("scaling to zero without overwriting the previous observation")
+		a.Spec.Replicas = new(int32)
+		a.Status = api.AgentStatus{}
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		Expect(a.Spec.Replicas).To(HaveValue(BeZero()))
+		Expect(a.Generation).To(Equal(generation + 1))
+		Expect(a.Status.ObservedGeneration).To(Equal(generation))
+		Expect(a.Status.ReadyReplicas).To(HaveValue(BeZero()))
+
+		By("rejecting negative readiness counts")
+		negative := int32(-1)
+		a.Status.ReadyReplicas = &negative
+		Expect(errors.IsInvalid(k8sClient.Status().Update(ctx, a))).To(BeTrue())
+	})
+})

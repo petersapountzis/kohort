@@ -38,7 +38,9 @@ var _ = Describe("Agent Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					Spec: agentsv1alpha1.AgentSpec{Image: "example.invalid/echo:v1"},
+					Spec: agentsv1alpha1.AgentSpec{
+						Runtime: agentsv1alpha1.AgentRuntime{Image: "example.invalid/echo:v1"},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

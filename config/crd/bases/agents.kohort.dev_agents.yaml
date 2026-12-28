@@ -14,7 +14,25 @@ spec:
     singular: agent
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.replicas
+      name: Desired
+      type: integer
+    - jsonPath: .status.readyReplicas
+      name: Ready
+      type: integer
+    - jsonPath: .metadata.generation
+      name: Generation
+      priority: 1
+      type: integer
+    - jsonPath: .status.observedGeneration
+      name: Observed
+      priority: 1
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: Agent is the Schema for the agents API
@@ -39,10 +57,6 @@ spec:
           spec:
             description: spec defines the desired state of Agent
             properties:
-              image:
-                description: Image identifies the container that will serve the agent.
-                minLength: 1
-                type: string
               replicas:
                 default: 1
                 description: Replicas defaults to one. An explicit zero requests a
@@ -50,23 +64,34 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              runtime:
+                description: AgentRuntime defines how an agent is executed.
+                properties:
+                  image:
+                    description: Image identifies the container that will serve the
+                      agent.
+                    minLength: 1
+                    type: string
+                  port:
+                    default: 8080
+                    description: Port is the port the agent listens on. It defaults
+                      to 8080.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                required:
+                - image
+                type: object
             required:
-            - image
+            - runtime
             type: object
           status:
             description: status defines the observed state of Agent
             properties:
               conditions:
-                description: |-
-                  conditions represent the current state of the Agent resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: Conditions describe the workload, including why it is
+                  or is not Ready.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -125,6 +150,19 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the Agent generation the controller last processed.
+                  A match with metadata.generation does not imply readiness.
+                format: int64
+                minimum: 1
+                type: integer
+              readyReplicas:
+                description: ReadyReplicas counts ready Pods. Omitted until the first
+                  observation.
+                format: int32
+                minimum: 0
+                type: integer
             type: object
         required:
         - spec

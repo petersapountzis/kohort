@@ -1,60 +1,70 @@
 # Kohort
 
-A Kubernetes operator for deploying agents. The first lab explores how Kubernetes
-stores a new resource before a controller knows how to run it.
+Kohort is a Kubernetes operator for AI agents. Its namespaced `Agent` resource
+describes a container image, listening port, and desired replica count.
 
-## M0 · Register an Agent
+Workload creation, service discovery, and status reporting are still under development.
 
-Use Go 1.26+, Task, make, Docker, kind and kubectl. This checkout uses
-Kubebuilder 4.16.0 and kind 0.33.0. The Taskfile looks in bin/ first.
-The lab has a dedicated kubeconfig at ~/.kube/kohort-kind.
+## Agent configuration
+
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: echo
+spec:
+  runtime:
+    image: example.invalid/echo:v1
+  replicas: 2
+```
+
+The [sample manifest](config/samples/agents_v1alpha1_agent.yaml) uses a
+placeholder image. The controller can process it without pulling an image.
+
+| Field | Required | Default | Constraints |
+| --- | --- | --- | --- |
+| `spec.runtime.image` | Yes | — | Nonempty string |
+| `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
+| `spec.replicas` | No | 1 | Nonnegative integer |
+
+## Run locally
+
+Install Go 1.26 or later, Make, [Task](https://taskfile.dev/), Docker,
+[kind](https://kind.sigs.k8s.io/), and kubectl. Start Docker, then run
+the following commands from the repository root.
 
 ```sh
 task cluster:up
-task lab
-task inspect
+task api:install
+task run
 ```
 
-The sample requests two replicas. The image uses a reserved placeholder domain.
-No image pull, model key or running manager is needed for this lab.
+These commands create or reconnect to the `kohort-kind` cluster, install
+the Agent CRD, and start the controller in the foreground. The Taskfile uses
+a dedicated kubeconfig at `~/.kube/kohort-kind`.
 
-## Follow one field
-
-1. Find Replicas in [AgentSpec](api/v1alpha1/agent_types.go). Why a pointer?
-   We need to distinguish an omitted count from an explicit zero.
-2. Find replicas in the [generated CRD](config/crd/bases/agents.kohort.dev_agents.yaml).
-   The Go markers become rules that the API server applies. Edit the Go source
-   and run `task lab` to regenerate and install the schema.
-3. Predict what happens if you remove the field, then try zero and minus one.
-   Run these from the repository root. Server-side dry runs leave echo unchanged.
+In another terminal, apply the sample and inspect the Agent.
 
 ```sh
-(
-  export KUBECONFIG="$HOME/.kube/kohort-kind"
-  for count in null 0 -1; do
-    bin/kubectl -n default patch agent echo --type=merge --dry-run=server \
-      -p "{\"spec\":{\"replicas\":$count}}" -o jsonpath="{.spec.replicas}"
-    echo
-  done
-)
+export KUBECONFIG="$HOME/.kube/kohort-kind"
+kubectl apply -n default -f config/samples/agents_v1alpha1_agent.yaml
+kubectl get agents -n default -o wide
 ```
 
-The API server defaults the missing count to one, accepts zero and rejects
-negative counts. Run `task inspect` again. The stored value should still be two.
+Applying the sample sets the desired replica count for `default/echo` to two.
+The controller logs the image, desired replicas, and generation. The Ready
+and Observed columns remain empty until the controller reports status.
 
-## Where does a Pod come from?
-
-Read [Reconcile](internal/controller/agent_controller.go). It returns immediately.
-Even starting this manager would leave echo without a Deployment. Our next
-exercise is to decide what the reconciler should do when the Deployment is
-missing, already correct, or owned by somebody else. Once we have a working
-controller, we can replace the placeholder with a deterministic Python agent
-managed with uv and explore A2A discovery.
+Stop the controller with Ctrl-C. To delete the local cluster and its
+workloads, run `task cluster:down`.
 
 ## Development
 
-- `task build` regenerates code and manifests, runs vet and builds bin/manager.
-- `task test` runs the Go suite with envtest, which downloads local test binaries.
-- `task cluster:down` deletes the lab cluster after confirmation.
+| Command | Purpose |
+| --- | --- |
+| `task build` | Regenerate code and manifests, run vet, and build `bin/manager`. |
+| `task test` | Run the Go tests against an isolated API server and etcd using envtest. |
+| `task api:install` | Regenerate and install the CRD without reapplying the sample. |
 
-- `task k9s` opens the lab in K9s. Enter `:agents` and select echo with `y` to inspect its YAML.
+The [API types](api/v1alpha1/agent_types.go) define the schema.
+The [reconciler](internal/controller/agent_controller.go) handles Agent changes.

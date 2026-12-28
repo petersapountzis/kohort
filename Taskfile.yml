@@ -13,6 +13,10 @@ tasks:
   build:
     desc: Generate manifests and build the manager
     cmds: [make manifests build]
+  run:
+    desc: Run the controller locally against kohort-kind
+    cmds:
+      - go run ./cmd --health-probe-bind-address=0
   test:
     desc: Run tests with an isolated API server and etcd
     cmds: [make test]
@@ -30,12 +34,16 @@ tasks:
     desc: Delete the lab cluster
     prompt: Delete kohort-kind and all its workloads?
     cmds: [kind delete cluster --name kohort-kind --kubeconfig "$KUBECONFIG"]
-  lab:
-    desc: Register the Agent API and create echo without starting a controller
+  api:install:
+    desc: Update the Agent CRD without reapplying the sample
     cmds:
       - make manifests
       - '{{.K}} apply -f config/crd/bases'
       - '{{.K}} wait --for=condition=Established crd/agents.agents.kohort.dev --timeout=60s'
+  lab:
+    desc: Install the API and reset echo to the sample spec
+    cmds:
+      - task: api:install
       - '{{.K}} apply -f config/samples/agents_v1alpha1_agent.yaml'
       - task: inspect
   inspect:

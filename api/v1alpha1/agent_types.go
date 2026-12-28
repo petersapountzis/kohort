@@ -7,10 +7,8 @@ import (
 
 // AgentSpec describes the workload requested by the user.
 type AgentSpec struct {
-	// Image identifies the container that will serve the agent.
-	// +kubebuilder:validation:MinLength=1
 	// +required
-	Image string `json:"image"`
+	Runtime AgentRuntime `json:"runtime"`
 
 	// Replicas defaults to one. An explicit zero requests a paused workload.
 	// +kubebuilder:default=1
@@ -19,23 +17,35 @@ type AgentSpec struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 
+// AgentRuntime defines how an agent is executed.
+type AgentRuntime struct {
+	// Image identifies the container that will serve the agent.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Image string `json:"image"`
+
+	// Port is the port the agent listens on. It defaults to 8080.
+	// +kubebuilder:default=8080
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port *int32 `json:"port,omitempty"`
+}
+
 // AgentStatus defines the observed state of Agent.
 type AgentStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// ObservedGeneration is the Agent generation the controller last processed.
+	// A match with metadata.generation does not imply readiness.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// ReadyReplicas counts ready Pods. Omitted until the first observation.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
 
-	// conditions represent the current state of the Agent resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// Conditions describe the workload, including why it is or is not Ready.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -44,6 +54,11 @@ type AgentStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Desired",type=integer,JSONPath=".spec.replicas"
+// +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=".status.readyReplicas"
+// +kubebuilder:printcolumn:name="Generation",type=integer,JSONPath=".metadata.generation",priority=1
+// +kubebuilder:printcolumn:name="Observed",type=integer,JSONPath=".status.observedGeneration",priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"
 
 // Agent is the Schema for the agents API
 type Agent struct {
