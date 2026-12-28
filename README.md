@@ -68,3 +68,7 @@ workloads, run `task cluster:down`.
 
 The [API types](api/v1alpha1/agent_types.go) define the schema.
 The [reconciler](internal/controller/agent_controller.go) handles Agent changes.
+
+## License
+
+Kohort is licensed under the [Apache License 2.0](LICENSE).
