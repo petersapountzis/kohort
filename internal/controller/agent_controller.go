@@ -43,6 +43,15 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		"desiredReplicas", replicas,
 		"generation", agent.Generation,
 	)
+
+	deployment := deploymentForAgent(&agent)
+	if err := ctrl.SetControllerReference(
+		&agent,
+		deployment,
+		r.Scheme,
+	); err != nil {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{}, nil
 }
 
