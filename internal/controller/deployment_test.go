@@ -27,3 +27,25 @@ func TestDeploymentForAgentPort(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreAgentContainerAndPort(t *testing.T) {
+	agent := &agentsv1alpha1.Agent{}
+	agent.Spec.Runtime.Image = "echo:v1"
+	d := deploymentForAgent(agent)
+	pod := &d.Spec.Template.Spec
+	pod.Containers[0].Name = "sidecar"
+	if !syncDeploymentSpec(&d.Spec, &agent.Spec) || len(pod.Containers) != 2 ||
+		pod.Containers[0].Name != "sidecar" || pod.Containers[1].Name != "agent" {
+		t.Fatal("expected the missing agent to be added alongside the sidecar")
+	}
+
+	container := &pod.Containers[1]
+	container.Ports = nil
+	if !syncDeploymentSpec(&d.Spec, &agent.Spec) || len(container.Ports) != 1 ||
+		container.Ports[0].Name != "http" || container.Ports[0].ContainerPort != 8080 {
+		t.Fatal("expected the missing HTTP port to be restored")
+	}
+	if syncDeploymentSpec(&d.Spec, &agent.Spec) {
+		t.Fatal("a second pass should leave the restored Deployment unchanged")
+	}
+}

@@ -3,7 +3,11 @@ package controller
 import (
 	"context"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -11,7 +15,7 @@ import (
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-// AgentReconciler reconciles a Agent object
+// AgentReconciler reconciles an Agent and its Deployment.
 type AgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -21,11 +25,11 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
 
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
+
+// Reconcile maintains the workload and network endpoint for an active Agent.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -34,31 +38,29 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	replicas := int32(1)
-	if agent.Spec.Replicas != nil {
-		replicas = *agent.Spec.Replicas
+	if !agent.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
 	}
+
+	replicas := ptr.Deref(agent.Spec.Replicas, 1)
 	log.Info("Reconciling Agent",
 		"image", agent.Spec.Runtime.Image,
 		"desiredReplicas", replicas,
 		"generation", agent.Generation,
 	)
 
-	deployment := deploymentForAgent(&agent)
-	if err := ctrl.SetControllerReference(
-		&agent,
-		deployment,
-		r.Scheme,
-	); err != nil {
+	if err := r.reconcileDeployment(ctx, &agent); err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{}, r.reconcileService(ctx, &agent)
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&agentsv1alpha1.Agent{}).
+		Owns(&appsv1.Deployment{}).
+		Owns(&corev1.Service{}).
 		Named("agent").
 		Complete(r)
 }

@@ -15,7 +15,7 @@ var _ = Describe("Agent API", func() {
 	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {
 		ctx := context.Background()
 		a := &api.Agent{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "runtime-", Namespace: "default"},
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "runtime-", Namespace: metav1.NamespaceDefault},
 			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: image, Port: &port}},
 		}
 		err := k8sClient.Create(ctx, a)
@@ -37,7 +37,7 @@ var _ = Describe("Agent API", func() {
 	It("keeps desired state and controller observations independent", func() {
 		ctx := context.Background()
 		a := &api.Agent{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "echo-", Namespace: "default"},
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "echo-", Namespace: metav1.NamespaceDefault},
 			Spec: api.AgentSpec{
 				Runtime: api.AgentRuntime{Image: "example.invalid/echo:v1"},
 			},

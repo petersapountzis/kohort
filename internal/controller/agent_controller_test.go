@@ -1,73 +1,202 @@
 package controller
 
 import (
-	"context"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
+	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-var _ = Describe("Agent Controller", func() {
-	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
-		)
+var _ = Describe("Agent controller", func() {
+	var agent *api.Agent
+	var req reconcile.Request
+	var r *AgentReconciler
 
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
+	BeforeEach(func() {
+		agent = &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "echo-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/echo:v1"}},
 		}
-		agent := &agentsv1alpha1.Agent{}
-
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Agent")
-			err := k8sClient.Get(ctx, typeNamespacedName, agent)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &agentsv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					Spec: agentsv1alpha1.AgentSpec{
-						Runtime: agentsv1alpha1.AgentRuntime{Image: "example.invalid/echo:v1"},
-					},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
+		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
+		req = reconcile.Request{NamespacedName: client.ObjectKeyFromObject(agent)}
+		r = &AgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		DeferCleanup(func() {
+			// envtest runs without the Kubernetes garbage collector.
+			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, svc))).To(Succeed())
+			d := deploymentForAgent(agent)
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, d))).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, agent))).To(Succeed())
 		})
+	})
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &agentsv1alpha1.Agent{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("maintains one stable HTTP Service matching the Deployment's Pods", func() {
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		svc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(metav1.IsControlledBy(svc, agent)).To(BeTrue())
+		Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+		Expect(svc.Spec.ClusterIP).NotTo(BeEmpty())
+		d := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(svc.Spec.Selector).To(Equal(d.Spec.Template.Labels))
+		Expect(svc.Spec.Ports).To(HaveLen(1))
+		Expect(svc.Spec.Ports[0].Port).To(Equal(int32(80)))
+		Expect(svc.Spec.Ports[0].TargetPort.StrVal).To(Equal(d.Spec.Template.Spec.Containers[0].Ports[0].Name))
+		original := svc.DeepCopy()
 
-			By("Cleanup the specific resource instance Agent")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &AgentReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+		By("leaving the Service unchanged across a runtime port change")
+		agent.Spec.Runtime.Port = new(int32(9090))
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(svc.ResourceVersion).To(Equal(original.ResourceVersion))
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		By("repairing routing without replacing the virtual IP or dropping annotations")
+		svc.Spec.Selector = map[string]string{"wrong": "selector"}
+		svc.Spec.Ports[0].Port = 1234
+		svc.Annotations = map[string]string{"note": "keep"}
+		Expect(k8sClient.Update(ctx, svc)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(svc.Spec).To(Equal(original.Spec))
+		Expect(svc.Annotations).To(HaveKeyWithValue("note", "keep"))
+
+		By("recreating a deleted Service")
+		Expect(k8sClient.Delete(ctx, svc)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(svc.UID).NotTo(Equal(original.UID))
+		Expect(metav1.IsControlledBy(svc, agent)).To(BeTrue())
+	})
+
+	It("refuses to take over an unrelated Service", func() {
+		svc := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace},
+			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 1234}}},
+		}
+		Expect(k8sClient.Create(ctx, svc)).To(Succeed())
+		version := svc.ResourceVersion
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(MatchError(ContainSubstring("not controlled by Agent")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(svc.ResourceVersion).To(Equal(version))
+	})
+
+	It("creates an owned Deployment once and replaces it after deletion", func() {
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		d := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(metav1.IsControlledBy(d, agent)).To(BeTrue())
+		Expect(d.Spec.Template.Spec.Containers[0].Image).To(Equal(agent.Spec.Runtime.Image))
+		Expect(d.Spec.Replicas).To(Equal(agent.Spec.Replicas))
+		version, uid := d.ResourceVersion, d.UID
+
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.ResourceVersion).To(Equal(version))
+
+		Expect(k8sClient.Delete(ctx, d, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.UID).NotTo(Equal(uid))
+		Expect(metav1.IsControlledBy(d, agent)).To(BeTrue())
+	})
+
+	It("follows Agent scaling and repairs replica drift without replacing the Pod template", func() {
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		d := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		uid := d.UID
+
+		By("scaling the Agent to zero")
+		agent.Spec.Replicas = new(int32(0))
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(BeZero()))
+
+		By("changing the Deployment directly and adding an unrelated environment variable")
+		d.Spec.Replicas = new(int32(3))
+		d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "FOO", Value: "bar"}}
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		template := d.Spec.Template.DeepCopy()
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.UID).To(Equal(uid))
+		Expect(d.Spec.Replicas).To(HaveValue(BeZero()))
+		Expect(d.Spec.Template).To(Equal(*template))
+
+		By("leaving the corrected Deployment unchanged on the next pass")
+		version := d.ResourceVersion
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.ResourceVersion).To(Equal(version))
+	})
+
+	It("updates all managed fields together and preserves sidecars and additional ports", func() {
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		d := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		sidecar := corev1.Container{Name: "proxy", Image: "proxy:v1"}
+		metrics := corev1.ContainerPort{Name: "metrics", ContainerPort: 9000}
+		pod := &d.Spec.Template.Spec
+		pod.Containers[0].Ports = append([]corev1.ContainerPort{metrics}, pod.Containers[0].Ports...)
+		pod.Containers = append([]corev1.Container{sidecar}, pod.Containers...)
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		before := d.DeepCopy()
+
+		agent.Spec.Replicas = new(int32(2))
+		agent.Spec.Runtime.Image = "echo:v2"
+		agent.Spec.Runtime.Port = new(int32(9090))
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Generation).To(Equal(before.Generation + 1))
+		Expect(d.Spec.Replicas).To(Equal(agent.Spec.Replicas))
+		containers := d.Spec.Template.Spec.Containers
+		Expect(containers).To(HaveLen(2))
+		Expect(containers[0]).To(Equal(before.Spec.Template.Spec.Containers[0]))
+		Expect(containers[1].Image).To(Equal(agent.Spec.Runtime.Image))
+		Expect(containers[1].Ports[0]).To(Equal(before.Spec.Template.Spec.Containers[1].Ports[0]))
+		Expect(containers[1].Ports[1].ContainerPort).To(Equal(*agent.Spec.Runtime.Port))
+
+		version := d.ResourceVersion
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.ResourceVersion).To(Equal(version))
+	})
+
+	It("leaves a previous Agent's Deployment untouched", func() {
+		d := deploymentForAgent(agent)
+		d.Spec.Replicas = new(int32(4))
+		previous := agent.DeepCopy()
+		previous.UID = "previous-uid"
+		d.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(previous, api.SchemeGroupVersion.WithKind("Agent"))}
+		Expect(k8sClient.Create(ctx, d)).To(Succeed())
+		version := d.ResourceVersion
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(MatchError(ContainSubstring("not controlled by Agent")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.ResourceVersion).To(Equal(version))
 	})
 })

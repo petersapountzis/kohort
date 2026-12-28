@@ -40,11 +40,40 @@ tasks:
       - make manifests
       - '{{.K}} apply -f config/crd/bases'
       - '{{.K}} wait --for=condition=Established crd/agents.agents.kohort.dev --timeout=60s'
+  echo:load:
+    desc: Build the HTTP echo image and load it into kohort-kind
+    cmds:
+      - docker build -t kohort-echo:v1 examples/echo
+      - kind load docker-image kohort-echo:v1 --name kohort-kind
+  echo:deploy:
+    desc: Deploy the local echo sample through the Agent API
+    cmds:
+      - task: echo:load
+      - '{{.K}} apply -f config/samples/agents_v1alpha1_agent.yaml'
+  echo:check:
+    desc: Send requests through the echo Service from inside the cluster
+    cmds:
+      - |
+        {{.K}} exec deployment/echo -- python -c '
+        import json, urllib.request
+        from collections import Counter
+        pods = Counter()
+        for _ in range(20):
+            with urllib.request.urlopen("http://echo/echo", data=b"hello kohort", timeout=5) as response:
+                result = json.load(response)
+                if result["body"] != "hello kohort":
+                    raise ValueError("unexpected echo response")
+                pods[result["pod"]] += 1
+        print(dict(pods))'
+  echo:forward:
+    desc: Forward localhost port 18080 to an echo Pod
+    cmds:
+      - '{{.K}} port-forward --address=127.0.0.1 deployment/echo 18080:8080'
   lab:
     desc: Install the API and reset echo to the sample spec
     cmds:
       - task: api:install
-      - '{{.K}} apply -f config/samples/agents_v1alpha1_agent.yaml'
+      - task: echo:deploy
       - task: inspect
   inspect:
     desc: Compare the stored Agent with the available workloads

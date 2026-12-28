@@ -4,5 +4,5 @@ metadata:
   name: echo
 spec:
   runtime:
-    image: example.invalid/echo:v1
+    image: kohort-echo:v1
   replicas: 2
