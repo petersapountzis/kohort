@@ -14,7 +14,7 @@ import (
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-func (r *AgentReconciler) reconcileService(ctx context.Context, agent *agentsv1alpha1.Agent) error {
+func (r *AgentReconciler) reconcileService(ctx context.Context, agent *agentsv1alpha1.Agent) (*corev1.Service, error) {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		if svc.ResourceVersion != "" && !metav1.IsControlledBy(svc, agent) {
@@ -39,10 +39,10 @@ func (r *AgentReconciler) reconcileService(ctx context.Context, agent *agentsv1a
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if result != controllerutil.OperationResultNone {
 		logf.FromContext(ctx).Info("Reconciled Service", "service", svc.Name, "operation", result)
 	}
-	return nil
+	return svc, nil
 }

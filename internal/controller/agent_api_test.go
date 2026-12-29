@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -12,6 +13,16 @@ import (
 )
 
 var _ = Describe("Agent API", func() {
+	It("rejects names that cannot be used for the Agent Service", func() {
+		for _, name := range []string{"bad.name", "1agent", strings.Repeat("a", 64)} {
+			a := &api.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metav1.NamespaceDefault},
+				Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "echo:v1"}},
+			}
+			Expect(errors.IsInvalid(k8sClient.Create(ctx, a))).To(BeTrue(), name)
+		}
+	})
+
 	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {
 		ctx := context.Background()
 		a := &api.Agent{

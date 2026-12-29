@@ -43,8 +43,8 @@ tasks:
   echo:load:
     desc: Build the HTTP echo image and load it into kohort-kind
     cmds:
-      - docker build -t kohort-echo:v1 examples/echo
-      - kind load docker-image kohort-echo:v1 --name kohort-kind
+      - docker build -t kohort-echo:v2 examples/echo
+      - kind load docker-image kohort-echo:v2 --name kohort-kind
   echo:deploy:
     desc: Deploy the local echo sample through the Agent API
     cmds:

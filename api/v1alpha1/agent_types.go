@@ -32,6 +32,14 @@ type AgentRuntime struct {
 	Port *int32 `json:"port,omitempty"`
 }
 
+// Agent condition types form part of the public status API.
+const (
+	ConditionAvailable       = "Available"
+	ConditionReady           = "Ready"
+	ConditionDeploymentReady = "DeploymentReady"
+	ConditionServiceReady    = "ServiceReady"
+)
+
 // AgentStatus defines the observed state of Agent.
 type AgentStatus struct {
 	// ObservedGeneration is the Agent generation the controller last processed.
@@ -54,8 +62,11 @@ type AgentStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$')",message="Agent name must be a DNS label starting with a letter and at most 63 characters long"
 // +kubebuilder:printcolumn:name="Desired",type=integer,JSONPath=".spec.replicas"
-// +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=".status.readyReplicas"
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=".status.conditions[?(@.type=='Ready')].status"
+// +kubebuilder:printcolumn:name="Available",type=string,JSONPath=".status.conditions[?(@.type=='Available')].status"
+// +kubebuilder:printcolumn:name="ReadyPods",type=integer,JSONPath=".status.readyReplicas"
 // +kubebuilder:printcolumn:name="Generation",type=integer,JSONPath=".metadata.generation",priority=1
 // +kubebuilder:printcolumn:name="Observed",type=integer,JSONPath=".status.observedGeneration",priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"

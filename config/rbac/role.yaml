@@ -19,12 +19,8 @@ rules:
   resources:
   - agents
   verbs:
-  - create
-  - delete
   - get
   - list
-  - patch
-  - update
   - watch
 - apiGroups:
   - agents.kohort.dev
@@ -38,7 +34,6 @@ rules:
   - agents/status
   verbs:
   - get
-  - patch
   - update
 - apiGroups:
   - apps

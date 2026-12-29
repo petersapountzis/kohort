@@ -3,6 +3,8 @@ package controller
 import (
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
@@ -47,5 +49,29 @@ func TestRestoreAgentContainerAndPort(t *testing.T) {
 	}
 	if syncDeploymentSpec(&d.Spec, &agent.Spec) {
 		t.Fatal("a second pass should leave the restored Deployment unchanged")
+	}
+}
+
+func TestRepairRuntimeDefaults(t *testing.T) {
+	a := &agentsv1alpha1.Agent{}
+	d := deploymentForAgent(a)
+	pod := &d.Spec.Template.Spec
+	c := &pod.Containers[0]
+	pod.AutomountServiceAccountToken = nil
+	c.ReadinessProbe = nil
+	c.Ports[0].Protocol = corev1.ProtocolUDP
+	if !syncDeploymentSpec(&d.Spec, &a.Spec) {
+		t.Fatal("expected to repair drift")
+	}
+	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+		t.Fatal("agent workload should not mount API credentials")
+	}
+	if c.ReadinessProbe == nil || c.ReadinessProbe.TCPSocket == nil ||
+		c.ReadinessProbe.TCPSocket.Port.StrVal != httpPortName || c.Ports[0].Protocol != corev1.ProtocolTCP {
+		t.Fatal("expected a TCP readiness probe on the managed port")
+	}
+	c.ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health"}}}
+	if syncDeploymentSpec(&d.Spec, &a.Spec) {
+		t.Fatal("an existing application probe should be preserved")
 	}
 }

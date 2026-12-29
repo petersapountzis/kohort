@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,7 +42,8 @@ func deploymentForAgent(
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{agentContainer(agent.Spec.Runtime)},
+					AutomountServiceAccountToken: new(false),
+					Containers:                   []corev1.Container{agentContainer(agent.Spec.Runtime)},
 				},
 			},
 		},
@@ -52,8 +54,12 @@ func agentContainer(runtime agentsv1alpha1.AgentRuntime) corev1.Container {
 	return corev1.Container{
 		Name:  "agent",
 		Image: runtime.Image,
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString(httpPortName)}},
+			PeriodSeconds: 2,
+		},
 		Ports: []corev1.ContainerPort{
-			{Name: httpPortName, ContainerPort: ptr.Deref(runtime.Port, 8080)},
+			{Name: httpPortName, Protocol: corev1.ProtocolTCP, ContainerPort: ptr.Deref(runtime.Port, 8080)},
 		},
 	}
 }
@@ -69,6 +75,10 @@ func syncDeploymentSpec(spec *appsv1.DeploymentSpec, desired *agentsv1alpha1.Age
 
 	want := agentContainer(desired.Runtime)
 	pod := &spec.Template.Spec
+	if ptr.Deref(pod.AutomountServiceAccountToken, true) {
+		pod.AutomountServiceAccountToken = new(false)
+		changed = true
+	}
 	for i := range pod.Containers {
 		container := &pod.Containers[i]
 		if container.Name != want.Name {
@@ -79,13 +89,19 @@ func syncDeploymentSpec(spec *appsv1.DeploymentSpec, desired *agentsv1alpha1.Age
 			changed = true
 		}
 
+		// Keep more specific application probes supplied by the workload.
+		if container.ReadinessProbe == nil {
+			container.ReadinessProbe = want.ReadinessProbe
+			changed = true
+		}
 		httpPort := want.Ports[0]
 		for j := range container.Ports {
 			port := &container.Ports[j]
 			if port.Name != httpPort.Name {
 				continue
 			}
-			if port.ContainerPort != httpPort.ContainerPort {
+			if port.ContainerPort != httpPort.ContainerPort || port.Protocol != httpPort.Protocol {
+				port.Protocol = httpPort.Protocol
 				port.ContainerPort = httpPort.ContainerPort
 				changed = true
 			}
@@ -98,29 +114,29 @@ func syncDeploymentSpec(spec *appsv1.DeploymentSpec, desired *agentsv1alpha1.Age
 	return true
 }
 
-func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) error {
+func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) (*appsv1.Deployment, error) {
 	log := logf.FromContext(ctx)
 	key := client.ObjectKeyFromObject(agent)
 	var existing appsv1.Deployment
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
 		if !metav1.IsControlledBy(&existing, agent) {
-			return fmt.Errorf("deployment %s is not controlled by Agent UID %s", key, agent.UID)
+			return nil, fmt.Errorf("deployment %s is not controlled by Agent UID %s", key, agent.UID)
 		}
 
 		if !existing.DeletionTimestamp.IsZero() {
-			return nil
+			return &existing, nil
 		}
 		if syncDeploymentSpec(&existing.Spec, &agent.Spec) {
 			if err := r.Update(ctx, &existing); err != nil {
-				return err
+				return nil, err
 			}
 			log.Info("Updated Deployment", "deployment", existing.Name)
 		}
-		return nil
+		return &existing, nil
 	}
 	if !apierrors.IsNotFound(err) {
-		return err
+		return nil, err
 	}
 
 	deployment := deploymentForAgent(agent)
@@ -129,13 +145,13 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agents
 		deployment,
 		r.Scheme,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if err := r.Create(ctx, deployment); err != nil {
 		// A stale cache or concurrent creation can produce AlreadyExists.
 		// Retry through the normal error path so ownership is checked again.
-		return err
+		return nil, err
 	}
 	log.Info("Created Deployment", "deployment", deployment.Name)
-	return nil
+	return deployment, nil
 }

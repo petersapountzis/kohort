@@ -23,6 +23,7 @@ class EchoHandler(BaseHTTPRequestHandler):
     def respond(self, body):
         data = json.dumps({
             "pod": socket.gethostname(),
+            "version": "v2",
             "method": self.command,
             "path": self.path,
             "body": body,

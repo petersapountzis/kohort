@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
+	"errors"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -15,14 +17,14 @@ import (
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-// AgentReconciler reconciles an Agent and its Deployment.
+// AgentReconciler reconciles an Agent and its owned workload and Service.
 type AgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents,verbs=get;list;watch
+// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/status,verbs=get;update
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/finalizers,verbs=update
 
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
@@ -49,10 +51,20 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		"generation", agent.Generation,
 	)
 
-	if err := r.reconcileDeployment(ctx, &agent); err != nil {
-		return ctrl.Result{}, err
+	deployment, deploymentErr := r.reconcileDeployment(ctx, &agent)
+	var service *corev1.Service
+	var serviceErr error
+	if deploymentErr == nil {
+		service, serviceErr = r.reconcileService(ctx, &agent)
 	}
-	return ctrl.Result{}, r.reconcileService(ctx, &agent)
+	// Report partial progress even when a child failed, and preserve the retry.
+	before := agent.Status.DeepCopy()
+	setAgentStatus(&agent, deployment, service, deploymentErr, serviceErr)
+	var statusErr error
+	if !equality.Semantic.DeepEqual(*before, agent.Status) {
+		statusErr = r.Status().Update(ctx, &agent)
+	}
+	return ctrl.Result{}, errors.Join(deploymentErr, serviceErr, statusErr)
 }
 
 // SetupWithManager sets up the controller with the Manager.

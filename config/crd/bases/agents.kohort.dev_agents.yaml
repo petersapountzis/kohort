@@ -18,8 +18,14 @@ spec:
     - jsonPath: .spec.replicas
       name: Desired
       type: integer
-    - jsonPath: .status.readyReplicas
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
       name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Available')].status
+      name: Available
+      type: string
+    - jsonPath: .status.readyReplicas
+      name: ReadyPods
       type: integer
     - jsonPath: .metadata.generation
       name: Generation
@@ -167,6 +173,10 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: Agent name must be a DNS label starting with a letter and at most
+            63 characters long
+          rule: self.metadata.name.matches('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$')
     served: true
     storage: true
     subresources:

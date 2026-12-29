@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -35,6 +36,62 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("reports availability throughout a rollout and readiness only after convergence", func() {
+		agent.Spec.Replicas = new(int32(2))
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		reconcileAndRead := func() {
+			GinkgoHelper()
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			Expect(agent.Status.ObservedGeneration).To(Equal(agent.Generation))
+			for _, c := range agent.Status.Conditions {
+				Expect(c.ObservedGeneration).To(Equal(agent.Generation))
+			}
+		}
+		reconcileAndRead()
+		d := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		By("replaying a surge with one updated Pod and two available replicas")
+		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 3,
+			ReadyReplicas: 3, AvailableReplicas: 2, UpdatedReplicas: 1}
+		Expect(k8sClient.Status().Update(ctx, d)).To(Succeed())
+		reconcileAndRead()
+		Expect(agent.Status.ReadyReplicas).To(HaveValue(Equal(int32(3))))
+		Expect(meta.IsStatusConditionTrue(agent.Status.Conditions, api.ConditionAvailable)).To(BeTrue())
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		availableSince := meta.FindStatusCondition(agent.Status.Conditions, api.ConditionAvailable).LastTransitionTime
+
+		By("waiting for the Deployment controller to observe its latest generation")
+		d.Status.Replicas, d.Status.ReadyReplicas, d.Status.UpdatedReplicas = 2, 2, 2
+		d.Status.ObservedGeneration = 0
+		Expect(k8sClient.Status().Update(ctx, d)).To(Succeed())
+		reconcileAndRead()
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+
+		d.Status.ObservedGeneration = d.Generation
+		Expect(k8sClient.Status().Update(ctx, d)).To(Succeed())
+		reconcileAndRead()
+		Expect(meta.IsStatusConditionTrue(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, api.ConditionAvailable).LastTransitionTime).To(Equal(availableSince))
+		version := agent.ResourceVersion
+		reconcileAndRead()
+		Expect(agent.ResourceVersion).To(Equal(version))
+
+		By("reporting a completed scale to zero as ready but unavailable")
+		agent.Spec.Replicas = new(int32(0))
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		reconcileAndRead()
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation}
+		Expect(k8sClient.Status().Update(ctx, d)).To(Succeed())
+		reconcileAndRead()
+		Expect(meta.IsStatusConditionTrue(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, api.ConditionReady).Reason).To(Equal("ScaledToZero"))
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionAvailable)).To(BeTrue())
+	})
+
 	It("maintains one stable HTTP Service matching the Deployment's Pods", func() {
 		_, err := r.Reconcile(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
@@ -52,6 +109,7 @@ var _ = Describe("Agent controller", func() {
 		original := svc.DeepCopy()
 
 		By("leaving the Service unchanged across a runtime port change")
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
 		agent.Spec.Runtime.Port = new(int32(9090))
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		_, err = r.Reconcile(ctx, req)
@@ -89,6 +147,9 @@ var _ = Describe("Agent controller", func() {
 		_, err := r.Reconcile(ctx, req)
 		Expect(err).To(MatchError(ContainSubstring("not controlled by Agent")))
 		Expect(k8sClient.Get(ctx, req.NamespacedName, svc)).To(Succeed())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, api.ConditionServiceReady).Reason).To(Equal("ServiceReconcileFailed"))
 		Expect(svc.ResourceVersion).To(Equal(version))
 	})
 
@@ -123,6 +184,7 @@ var _ = Describe("Agent controller", func() {
 		uid := d.UID
 
 		By("scaling the Agent to zero")
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
 		agent.Spec.Replicas = new(int32(0))
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		_, err = r.Reconcile(ctx, req)
@@ -163,6 +225,7 @@ var _ = Describe("Agent controller", func() {
 		Expect(k8sClient.Update(ctx, d)).To(Succeed())
 		before := d.DeepCopy()
 
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
 		agent.Spec.Replicas = new(int32(2))
 		agent.Spec.Runtime.Image = "echo:v2"
 		agent.Spec.Runtime.Port = new(int32(9090))

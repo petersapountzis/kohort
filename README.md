@@ -8,7 +8,13 @@ It recreates either resource after deletion.
 Set the replica count, container image, and declared HTTP port on the Agent.
 Kohort restores these fields if they change directly on the Deployment.
 It preserves sidecars and additional ports. The image must serve HTTP on
-the configured port.
+the configured port. Kohort adds a TCP readiness probe when the agent
+container lacks a probe. This checks whether a socket accepts connections.
+Use an application-level check to verify the agent can handle requests.
+
+Workload Pods have automatic service account token mounting disabled.
+Only grant Agent creation to users trusted to run containers in that namespace.
+This operator does not isolate untrusted code.
 
 ## In-cluster access
 
@@ -31,7 +37,7 @@ metadata:
   name: echo
 spec:
   runtime:
-    image: kohort-echo:v1
+    image: kohort-echo:v2
   replicas: 2
 ```
 
@@ -79,13 +85,33 @@ For local access, run `task echo:forward` and send a request from another termin
 curl --data 'hello kohort' http://127.0.0.1:18080/echo
 ```
 
-The JSON response includes the Pod name, request method, path and body.
+The JSON response includes the server version, Pod name, request method, path and body.
 The port forward targets a single Pod. Restart it if that Pod is replaced.
-Use Deployment readiness to check availability while Agent status reporting
-is in development.
 
 Stop the controller with Ctrl-C. To delete the local cluster and its
 workloads, run `task cluster:down`.
+
+## Agent status
+
+```sh
+kubectl get agent echo -o wide
+kubectl wait --for=condition=Ready agent/echo --timeout=120s
+```
+
+Check that `status.observedGeneration` matches `metadata.generation` when
+inspecting a recent spec change. The controller reports four conditions.
+
+| Condition | Meaning when true |
+| --- | --- |
+| `Available` | The Service is configured and a positive requested replica count is covered by available Pods, including old revisions. |
+| `Ready` | The Service is configured and the latest rollout is complete. A completed scale to zero is Ready and unavailable. |
+| `DeploymentReady` | The Deployment controller has observed the current generation and the active, updated, ready and available counts all match the desired count. |
+| `ServiceReady` | The owned HTTP Service is configured with a ClusterIP. |
+
+During a rollout, `Available` can stay true while `Ready` is false. The
+`ReadyPods` count includes ready Pods from both revisions and can exceed the
+requested count. These conditions reflect Kubernetes state. Use
+`task echo:check` to verify HTTP responses separately.
 
 ## Development
 
