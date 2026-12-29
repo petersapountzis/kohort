@@ -113,6 +113,33 @@ During a rollout, `Available` can stay true while `Ready` is false. The
 requested count. These conditions reflect Kubernetes state. Use
 `task echo:check` to verify HTTP responses separately.
 
+## A2A example
+
+The [text statistics agent](examples/a2a/server.py) uses the Python A2A SDK
+to expose a single deterministic skill over A2A 1.0 JSON-RPC. It accepts text
+and replies with word and character counts. It requires no model credentials.
+This example has no authentication or durable task storage. Use it in a
+trusted local cluster.
+
+With the controller running, use the following commands from the repository root.
+The local test requires uv and Python 3.13.
+
+```sh
+task a2a:test
+task a2a:deploy
+task a2a:check
+```
+
+The [check](examples/a2a/check.py) runs inside the sample Pod. It reads
+`/.well-known/agent-card.json` from the Service, verifies the advertised
+interface and sends `hello kohort` using `SendMessage`. The expected reply
+is `Words: 2. Characters: 12.`
+
+The [sample](examples/a2a/agent.yaml) uses the name `text-stats`, namespace
+`default` and cluster domain `cluster.local`. The Dockerfile sets `A2A_URL`
+to match these settings. The example client handles discovery. The operator
+manages the Deployment and Service without fetching Agent Cards.
+
 ## Development
 
 | Command | Purpose |

@@ -1,0 +1,8 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: text-stats
+  namespace: default
+spec:
+  runtime:
+    image: kohort-text-stats:v1

@@ -40,6 +40,21 @@ tasks:
       - make manifests
       - '{{.K}} apply -f config/crd/bases'
       - '{{.K}} wait --for=condition=Established crd/agents.agents.kohort.dev --timeout=60s'
+  a2a:test:
+    desc: Test Agent Card discovery and SendMessage locally
+    dir: examples/a2a
+    cmds: [uv run --frozen python -m unittest -v]
+  a2a:deploy:
+    desc: Build and deploy the text statistics agent to kohort-kind
+    cmds:
+      - docker build -t kohort-text-stats:v1 examples/a2a
+      - kind load docker-image kohort-text-stats:v1 --name kohort-kind
+      - '{{.K}} apply -f examples/a2a/agent.yaml'
+      - '{{.K}} wait agent/text-stats --for=condition=Ready --timeout=90s'
+  a2a:check:
+    desc: Discover the A2A agent and send a message through its Service
+    cmds:
+      - '{{.K}} exec -i deployment/text-stats -- python - < examples/a2a/check.py'
   echo:load:
     desc: Build the HTTP echo image and load it into kohort-kind
     cmds:
