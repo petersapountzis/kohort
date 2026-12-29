@@ -50,6 +50,62 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("reconciles independent scratch and persistent mounts without claiming external storage", func() {
+		reconcileStorage := func() *appsv1.Deployment {
+			GinkgoHelper()
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			return d
+		}
+		data := api.PersistentMount{ClaimName: "research-data", MountPath: "/var/lib/agent"}
+		cache := api.PersistentMount{ClaimName: "dependencies", MountPath: "/root/.cache", ReadOnly: true}
+		agent.Spec.PersistentMounts = []api.PersistentMount{data, cache}
+		d := reconcileStorage()
+		pod := &d.Spec.Template.Spec
+		Expect(pod.Volumes).To(HaveLen(3))
+		Expect(pod.Volumes[0].EmptyDir.SizeLimit.String()).To(Equal("1Gi"))
+		Expect(pod.Containers[0].VolumeMounts[0].MountPath).To(Equal(workspaceMountPath))
+		for i, m := range agent.Spec.PersistentMounts {
+			v := pod.Volumes[i+1]
+			Expect(v.PersistentVolumeClaim).To(Equal(&corev1.PersistentVolumeClaimVolumeSource{ClaimName: m.ClaimName, ReadOnly: m.ReadOnly}))
+			Expect(pod.Containers[0].VolumeMounts[i+1]).To(Equal(corev1.VolumeMount{Name: v.Name, MountPath: m.MountPath, ReadOnly: m.ReadOnly}))
+			key := client.ObjectKey{Namespace: agent.Namespace, Name: m.ClaimName}
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.PersistentVolumeClaim{}))).To(BeTrue())
+		}
+		dataVolume, cacheVolume := pod.Volumes[1], pod.Volumes[2]
+		again, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
+
+		extra := corev1.Volume{Name: "external", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+		extraMount := corev1.VolumeMount{Name: extra.Name, MountPath: "/external"}
+		pod.Volumes = append(pod.Volumes, extra)
+		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, extraMount)
+		Expect(k8sClient.Update(ctx, d, client.FieldOwner("other-controller"))).To(Succeed())
+
+		agent.Spec.Workspace = &api.AgentWorkspace{SizeLimit: new(resource.MustParse("5Gi"))}
+		agent.Spec.PersistentMounts = []api.PersistentMount{cache, data}
+		d = reconcileStorage()
+		scratch := corev1.Volume{Name: workspaceVolumeName, VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: agent.Spec.Workspace.SizeLimit}}}
+		Expect(d.Spec.Template.Spec.Volumes).To(ConsistOf(scratch, cacheVolume, dataVolume, extra))
+
+		agent.Spec.Workspace.Enabled = new(false)
+		agent.Spec.PersistentMounts = []api.PersistentMount{cache}
+		d = reconcileStorage()
+		Expect(d.Spec.Template.Spec.Volumes).To(ConsistOf(cacheVolume, extra))
+		Expect(d.Spec.Template.Spec.Containers[0].VolumeMounts).To(ConsistOf(extraMount,
+			corev1.VolumeMount{Name: cacheVolume.Name, MountPath: cache.MountPath, ReadOnly: true}))
+		agent.Spec.PersistentMounts = nil
+		d = reconcileStorage()
+		Expect(d.Spec.Template.Spec.Volumes).To(ConsistOf(extra))
+		Expect(d.Spec.Template.Spec.Containers[0].VolumeMounts).To(ConsistOf(extraMount))
+	})
+
 	It("applies, updates and clears per-replica resources", func() {
 		d := &appsv1.Deployment{}
 		reconcile := func() corev1.ResourceRequirements {

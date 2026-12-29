@@ -2,12 +2,14 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -23,9 +25,11 @@ import (
 )
 
 const (
-	httpPortName    = "http"
-	creationManager = "kohort-create"
-	workloadManager = "kohort-controller"
+	httpPortName        = "http"
+	workspaceVolumeName = "workspace"
+	workspaceMountPath  = "/workspace"
+	creationManager     = "kohort-create"
+	workloadManager     = "kohort-controller"
 )
 
 func agentSelector(agent *agentsv1alpha1.Agent) map[string]string {
@@ -48,9 +52,10 @@ func deploymentForAgent(
 	selector := metaapply.LabelSelector().
 		WithMatchLabels(labels)
 
-	podSpec := coreapply.PodSpec().
-		WithAutomountServiceAccountToken(false).
-		WithContainers(agentContainer(agent.Spec.Runtime))
+	container := agentContainer(agent.Spec.Runtime)
+	podSpec := coreapply.PodSpec().WithAutomountServiceAccountToken(false)
+	addStorage(podSpec, container, &agent.Spec)
+	podSpec.WithContainers(container)
 
 	template := coreapply.PodTemplateSpec().
 		WithLabels(labels).
@@ -65,6 +70,34 @@ func deploymentForAgent(
 		WithLabels(labels).
 		WithOwnerReferences(owner).
 		WithSpec(deploymentSpec)
+}
+
+func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.ContainerApplyConfiguration, spec *agentsv1alpha1.AgentSpec) {
+	workspace := spec.Workspace
+	if workspace == nil || ptr.Deref(workspace.Enabled, true) {
+		limit := resource.MustParse("1Gi")
+		if workspace != nil && workspace.SizeLimit != nil {
+			limit = workspace.SizeLimit.DeepCopy()
+		}
+		scratch := coreapply.EmptyDirVolumeSource().WithSizeLimit(limit)
+		pod.WithVolumes(coreapply.Volume().WithName(workspaceVolumeName).WithEmptyDir(scratch))
+		container.WithVolumeMounts(coreapply.VolumeMount().WithName(workspaceVolumeName).WithMountPath(workspaceMountPath))
+	}
+
+	for _, mount := range spec.PersistentMounts {
+		// Match the API's mountPath identity regardless of list order or claim name.
+		digest := sha256.Sum256([]byte(mount.MountPath))
+		name := fmt.Sprintf("pvc-%x", digest[:12])
+		claim := coreapply.PersistentVolumeClaimVolumeSource().
+			WithClaimName(mount.ClaimName).
+			WithReadOnly(mount.ReadOnly)
+		pod.WithVolumes(coreapply.Volume().WithName(name).WithPersistentVolumeClaim(claim))
+		attachment := coreapply.VolumeMount().
+			WithName(name).
+			WithMountPath(mount.MountPath).
+			WithReadOnly(mount.ReadOnly)
+		container.WithVolumeMounts(attachment)
+	}
 }
 
 func agentContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApplyConfiguration {
