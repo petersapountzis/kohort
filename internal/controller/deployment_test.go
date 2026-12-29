@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
@@ -73,5 +74,46 @@ func TestRepairRuntimeDefaults(t *testing.T) {
 	c.ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health"}}}
 	if syncDeploymentSpec(&d.Spec, &a.Spec) {
 		t.Fatal("an existing application probe should be preserved")
+	}
+}
+
+func TestResourceDrift(t *testing.T) {
+	a := &agentsv1alpha1.Agent{}
+	a.Spec.Runtime.Resources = &agentsv1alpha1.AgentResources{
+		Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+	}
+	d := deploymentForAgent(a)
+	got := &d.Spec.Template.Spec.Containers[0].Resources
+	got.Claims = []corev1.ResourceClaim{{Name: "gpu"}}
+	got.Limits[corev1.ResourceCPU] = resource.MustParse("1000m")
+	if syncDeploymentSpec(&d.Spec, &a.Spec) {
+		t.Fatal("equivalent quantities should not trigger an update")
+	}
+	got.Limits[corev1.ResourceCPU] = resource.MustParse("2")
+	if !syncDeploymentSpec(&d.Spec, &a.Spec) || got.Limits.Cpu().MilliValue() != 1000 {
+		t.Fatal("expected the original CPU limit to be restored")
+	}
+	if len(got.Claims) != 1 || got.Claims[0].Name != "gpu" {
+		t.Fatal("unexpected change to unmanaged claims")
+	}
+}
+
+func TestAgentContainerEnvironment(t *testing.T) {
+	const level, secretName = "debug", "credentials"
+	runtime := agentsv1alpha1.AgentRuntime{
+		Env: []corev1.EnvVar{{Name: "LOG_LEVEL", Value: level}},
+		EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+		}}},
+	}
+	c := agentContainer(runtime)
+	if len(c.Env) != 1 || c.Env[0].Name != "LOG_LEVEL" || c.Env[0].Value != level ||
+		len(c.EnvFrom) != 1 || c.EnvFrom[0].SecretRef == nil || c.EnvFrom[0].SecretRef.Name != secretName {
+		t.Fatal("expected the configured variable and Secret reference")
+	}
+	c.Env[0].Value = "info"
+	c.EnvFrom[0].SecretRef.Name = "other"
+	if runtime.Env[0].Value != level || runtime.EnvFrom[0].SecretRef.Name != secretName {
+		t.Fatal("container environment must not share mutable data with the Agent")
 	}
 }

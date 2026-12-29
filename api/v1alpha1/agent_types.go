@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -30,6 +31,27 @@ type AgentRuntime struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port *int32 `json:"port,omitempty"`
+
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+
+	// +optional
+	EnvFrom []corev1.EnvFromSource `json:"envFrom,omitempty"`
+
+	// Resources specifies requests and limits per agent container.
+	// +optional
+	Resources *AgentResources `json:"resources,omitempty"`
+}
+
+// AgentResources configures resource quantities for one agent replica.
+type AgentResources struct {
+	// Requests specifies the resources used for scheduling.
+	// +optional
+	Requests corev1.ResourceList `json:"requests,omitempty"`
+
+	// Limits specifies the maximum resources the container may use.
+	// +optional
+	Limits corev1.ResourceList `json:"limits,omitempty"`
 }
 
 // Agent condition types form part of the public status API.

@@ -6,6 +6,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -34,6 +35,40 @@ var _ = Describe("Agent controller", func() {
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, d))).To(Succeed())
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, agent))).To(Succeed())
 		})
+	})
+
+	It("applies, updates and clears per-replica resources", func() {
+		d := &appsv1.Deployment{}
+		reconcile := func() corev1.ResourceRequirements {
+			GinkgoHelper()
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			return d.Spec.Template.Spec.Containers[0].Resources
+		}
+		agent.Spec.Runtime.Resources = &api.AgentResources{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")},
+			Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+		}
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		got := reconcile()
+		Expect(got.Requests.Cpu().MilliValue()).To(Equal(int64(250)))
+		Expect(got.Limits.Memory().Value()).To(Equal(int64(512 << 20)))
+		version := d.ResourceVersion
+		reconcile()
+		Expect(d.ResourceVersion).To(Equal(version))
+
+		agent.Spec.Runtime.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("500m")
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		got = reconcile()
+		Expect(got.Requests.Cpu().MilliValue()).To(Equal(int64(500)))
+
+		agent.Spec.Runtime.Resources = nil
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		got = reconcile()
+		Expect(got.Requests).To(BeEmpty())
+		Expect(got.Limits).To(BeEmpty())
 	})
 
 	It("reports availability throughout a rollout and readiness only after convergence", func() {
@@ -176,6 +211,39 @@ var _ = Describe("Agent controller", func() {
 		Expect(metav1.IsControlledBy(d, agent)).To(BeTrue())
 	})
 
+	It("reconciles both environment lists and clears removed settings", func() {
+		reconcile := func() *appsv1.Deployment {
+			GinkgoHelper()
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			return d
+		}
+		d := reconcile()
+		d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "FOO", Value: "bar"}}
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+
+		agent.Spec.Runtime.Env = []corev1.EnvVar{{Name: "MODE", Value: "test"}}
+		agent.Spec.Runtime.EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "settings"},
+		}}}
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		d = reconcile()
+		c := d.Spec.Template.Spec.Containers[0]
+		Expect(c.Env).To(Equal(agent.Spec.Runtime.Env))
+		Expect(c.EnvFrom).To(Equal(agent.Spec.Runtime.EnvFrom))
+		Expect(reconcile().ResourceVersion).To(Equal(d.ResourceVersion))
+
+		agent.Spec.Runtime.Env = nil
+		agent.Spec.Runtime.EnvFrom = nil
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		c = reconcile().Spec.Template.Spec.Containers[0]
+		Expect(c.Env).To(BeEmpty())
+		Expect(c.EnvFrom).To(BeEmpty())
+	})
+
 	It("follows Agent scaling and repairs replica drift without replacing the Pod template", func() {
 		_, err := r.Reconcile(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
@@ -192,9 +260,9 @@ var _ = Describe("Agent controller", func() {
 		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
 		Expect(d.Spec.Replicas).To(HaveValue(BeZero()))
 
-		By("changing the Deployment directly and adding an unrelated environment variable")
+		By("changing the Deployment directly and adding an unrelated Pod annotation")
 		d.Spec.Replicas = new(int32(3))
-		d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "FOO", Value: "bar"}}
+		d.Spec.Template.Annotations = map[string]string{"example.com/owner": "platform"}
 		Expect(k8sClient.Update(ctx, d)).To(Succeed())
 		template := d.Spec.Template.DeepCopy()
 		_, err = r.Reconcile(ctx, req)

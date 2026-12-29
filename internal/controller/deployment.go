@@ -6,6 +6,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -51,15 +52,24 @@ func deploymentForAgent(
 }
 
 func agentContainer(runtime agentsv1alpha1.AgentRuntime) corev1.Container {
+	config := runtime.DeepCopy()
+	var resources corev1.ResourceRequirements
+	if config.Resources != nil {
+		resources.Requests = config.Resources.Requests
+		resources.Limits = config.Resources.Limits
+	}
 	return corev1.Container{
-		Name:  "agent",
-		Image: runtime.Image,
+		Resources: resources,
+		Name:      "agent",
+		Image:     config.Image,
+		Env:       config.Env,
+		EnvFrom:   config.EnvFrom,
 		ReadinessProbe: &corev1.Probe{
 			ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString(httpPortName)}},
 			PeriodSeconds: 2,
 		},
 		Ports: []corev1.ContainerPort{
-			{Name: httpPortName, Protocol: corev1.ProtocolTCP, ContainerPort: ptr.Deref(runtime.Port, 8080)},
+			{Name: httpPortName, Protocol: corev1.ProtocolTCP, ContainerPort: ptr.Deref(config.Port, 8080)},
 		},
 	}
 }
@@ -86,6 +96,21 @@ func syncDeploymentSpec(spec *appsv1.DeploymentSpec, desired *agentsv1alpha1.Age
 		}
 		if container.Image != want.Image {
 			container.Image = want.Image
+			changed = true
+		}
+
+		// Compare quantities by value (1 CPU equals 1000m). Leave claims alone.
+		if !equality.Semantic.DeepEqual(container.Resources.Requests, want.Resources.Requests) ||
+			!equality.Semantic.DeepEqual(container.Resources.Limits, want.Resources.Limits) {
+			container.Resources.Requests = want.Resources.Requests
+			container.Resources.Limits = want.Resources.Limits
+			changed = true
+		}
+
+		if !equality.Semantic.DeepEqual(container.Env, want.Env) ||
+			!equality.Semantic.DeepEqual(container.EnvFrom, want.EnvFrom) {
+			container.Env = want.Env
+			container.EnvFrom = want.EnvFrom
 			changed = true
 		}
 
