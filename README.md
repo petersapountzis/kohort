@@ -188,6 +188,9 @@ credentials are required.
 | `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
 | `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
 | `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
+| `spec.workspace.enabled` | No | `true` | Mount a private scratch directory at `/workspace` |
+| `spec.workspace.sizeLimit` | No | `1Gi` | Positive storage quantity per Pod |
+| `spec.persistentMounts` | No | — | Existing PVCs in the Agent namespace, keyed by mount path |
 | `spec.replicas` | No | 1 | Nonnegative integer |
 
 Kohort manages requests and limits on the agent container. Omitting
@@ -215,6 +218,35 @@ It preserves sidecars and additional ports. The image must serve HTTP on
 the configured port. Kohort adds a TCP readiness probe when the agent
 container lacks a probe. This checks whether a socket accepts connections.
 Use an application-level check to verify the agent can handle requests.
+
+### Storage
+
+Each Pod gets a disk-backed `emptyDir` at `/workspace` by default. Its files
+survive container restarts and disappear when the Pod is removed. The size
+limit does not reserve disk space. Set `spec.workspace.enabled: false` to
+keep files supplied by the image visible there or to mount a PVC at that path.
+
+This example gives each replica 5Gi of scratch space and attaches two existing
+claims to the agent container.
+
+```yaml
+spec:
+  runtime:
+    image: research-agent:v1
+  workspace:
+    sizeLimit: 5Gi
+  persistentMounts:
+    - claimName: research-data
+      mountPath: /var/lib/agent
+    - claimName: dependencies
+      mountPath: /root/.cache
+      readOnly: true
+```
+
+Kohort neither creates nor deletes PVCs. Each mount requires a unique absolute
+path and defaults to writable. All replicas reference the same claims, including
+during rolling updates. Choose access modes and an application concurrency model
+that support the expected number of simultaneous mounts.
 
 ## In-cluster access
 
