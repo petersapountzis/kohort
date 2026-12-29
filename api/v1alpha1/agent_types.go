@@ -32,9 +32,14 @@ type AgentRuntime struct {
 	// +optional
 	Port *int32 `json:"port,omitempty"`
 
+	// Env contains individually managed variables with unique names.
+	// +listType=map
+	// +listMapKey=name
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
+	// EnvFrom is an ordered list managed as a unit.
+	// +listType=atomic
 	// +optional
 	EnvFrom []corev1.EnvFromSource `json:"envFrom,omitempty"`
 

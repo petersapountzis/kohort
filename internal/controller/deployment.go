@@ -2,23 +2,31 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
+	appsapply "k8s.io/client-go/applyconfigurations/apps/v1"
+	coreapply "k8s.io/client-go/applyconfigurations/core/v1"
+	metaapply "k8s.io/client-go/applyconfigurations/meta/v1"
+	"k8s.io/client-go/util/csaupgrade"
 	"k8s.io/utils/ptr"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-const httpPortName = "http"
+const (
+	httpPortName    = "http"
+	creationManager = "kohort-create"
+	workloadManager = "kohort-controller"
+)
 
 func agentSelector(agent *agentsv1alpha1.Agent) map[string]string {
 	return map[string]string{"agents.kohort.dev/name": agent.Name}
@@ -26,157 +34,225 @@ func agentSelector(agent *agentsv1alpha1.Agent) map[string]string {
 
 func deploymentForAgent(
 	agent *agentsv1alpha1.Agent,
-) *appsv1.Deployment {
+) *appsapply.DeploymentApplyConfiguration {
 	labels := agentSelector(agent)
 
-	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      agent.Name,
-			Namespace: agent.Namespace,
-			Labels:    labels,
-		},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: agent.Spec.Replicas,
-			Selector: &metav1.LabelSelector{
-				MatchLabels: labels,
-			},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					AutomountServiceAccountToken: new(false),
-					Containers:                   []corev1.Container{agentContainer(agent.Spec.Runtime)},
-				},
-			},
-		},
-	}
+	owner := metaapply.OwnerReference().
+		WithAPIVersion(agentsv1alpha1.SchemeGroupVersion.String()).
+		WithKind("Agent").
+		WithName(agent.Name).
+		WithUID(agent.UID).
+		WithController(true).
+		WithBlockOwnerDeletion(true)
+
+	selector := metaapply.LabelSelector().
+		WithMatchLabels(labels)
+
+	podSpec := coreapply.PodSpec().
+		WithAutomountServiceAccountToken(false).
+		WithContainers(agentContainer(agent.Spec.Runtime))
+
+	template := coreapply.PodTemplateSpec().
+		WithLabels(labels).
+		WithSpec(podSpec)
+
+	deploymentSpec := appsapply.DeploymentSpec().
+		WithReplicas(ptr.Deref(agent.Spec.Replicas, 1)).
+		WithSelector(selector).
+		WithTemplate(template)
+
+	return appsapply.Deployment(agent.Name, agent.Namespace).
+		WithLabels(labels).
+		WithOwnerReferences(owner).
+		WithSpec(deploymentSpec)
 }
 
-func agentContainer(runtime agentsv1alpha1.AgentRuntime) corev1.Container {
-	config := runtime.DeepCopy()
-	var resources corev1.ResourceRequirements
-	if config.Resources != nil {
-		resources.Requests = config.Resources.Requests
-		resources.Limits = config.Resources.Limits
+func agentContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApplyConfiguration {
+	port := coreapply.ContainerPort().
+		WithName(httpPortName).
+		WithProtocol(corev1.ProtocolTCP).
+		WithContainerPort(ptr.Deref(runtime.Port, 8080))
+
+	tcpSocket := coreapply.TCPSocketAction().WithPort(intstr.FromString(httpPortName))
+	readinessProbe := coreapply.Probe().
+		WithTCPSocket(tcpSocket).
+		WithPeriodSeconds(2)
+
+	container := coreapply.Container().
+		WithName("agent").
+		WithImage(runtime.Image).
+		WithPorts(port).
+		WithReadinessProbe(readinessProbe)
+
+	if r := runtime.Resources; r != nil {
+		resources := coreapply.ResourceRequirements()
+		if r.Requests != nil {
+			resources.WithRequests(r.Requests.DeepCopy())
+		}
+		if r.Limits != nil {
+			resources.WithLimits(r.Limits.DeepCopy())
+		}
+		container.WithResources(resources)
 	}
-	return corev1.Container{
-		Resources: resources,
-		Name:      "agent",
-		Image:     config.Image,
-		Env:       config.Env,
-		EnvFrom:   config.EnvFrom,
-		ReadinessProbe: &corev1.Probe{
-			ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString(httpPortName)}},
-			PeriodSeconds: 2,
-		},
-		Ports: []corev1.ContainerPort{
-			{Name: httpPortName, Protocol: corev1.ProtocolTCP, ContainerPort: ptr.Deref(config.Port, 8080)},
-		},
+
+	for _, env := range runtime.Env {
+		container.WithEnv(envVarForAgent(env))
 	}
+	for _, source := range runtime.EnvFrom {
+		container.WithEnvFrom(envFromForAgent(source))
+	}
+	return container
 }
 
-// syncDeploymentSpec changes only the fields Kohort manages and reports whether a write is needed.
-func syncDeploymentSpec(spec *appsv1.DeploymentSpec, desired *agentsv1alpha1.AgentSpec) bool {
-	changed := false
-	replicas := ptr.Deref(desired.Replicas, 1)
-	if ptr.Deref(spec.Replicas, 1) != replicas {
-		spec.Replicas = new(replicas)
-		changed = true
+func envVarForAgent(env corev1.EnvVar) *coreapply.EnvVarApplyConfiguration {
+	variable := coreapply.EnvVar().WithName(env.Name)
+	// Preserve an explicit empty literal and let Kubernetes validate conflicting inputs.
+	if env.ValueFrom == nil || env.Value != "" {
+		variable.WithValue(env.Value)
 	}
-
-	want := agentContainer(desired.Runtime)
-	pod := &spec.Template.Spec
-	if ptr.Deref(pod.AutomountServiceAccountToken, true) {
-		pod.AutomountServiceAccountToken = new(false)
-		changed = true
+	if env.ValueFrom != nil {
+		variable.WithValueFrom(envSourceForAgent(env.ValueFrom))
 	}
-	for i := range pod.Containers {
-		container := &pod.Containers[i]
-		if container.Name != want.Name {
-			continue
-		}
-		if container.Image != want.Image {
-			container.Image = want.Image
-			changed = true
-		}
+	return variable
+}
 
-		// Compare quantities by value (1 CPU equals 1000m). Leave claims alone.
-		if !equality.Semantic.DeepEqual(container.Resources.Requests, want.Resources.Requests) ||
-			!equality.Semantic.DeepEqual(container.Resources.Limits, want.Resources.Limits) {
-			container.Resources.Requests = want.Resources.Requests
-			container.Resources.Limits = want.Resources.Limits
-			changed = true
+func envSourceForAgent(source *corev1.EnvVarSource) *coreapply.EnvVarSourceApplyConfiguration {
+	result := coreapply.EnvVarSource()
+	if ref := source.FieldRef; ref != nil {
+		field := coreapply.ObjectFieldSelector().WithFieldPath(ref.FieldPath)
+		if ref.APIVersion != "" {
+			field.WithAPIVersion(ref.APIVersion)
 		}
-
-		if !equality.Semantic.DeepEqual(container.Env, want.Env) ||
-			!equality.Semantic.DeepEqual(container.EnvFrom, want.EnvFrom) {
-			container.Env = want.Env
-			container.EnvFrom = want.EnvFrom
-			changed = true
-		}
-
-		// Keep more specific application probes supplied by the workload.
-		if container.ReadinessProbe == nil {
-			container.ReadinessProbe = want.ReadinessProbe
-			changed = true
-		}
-		httpPort := want.Ports[0]
-		for j := range container.Ports {
-			port := &container.Ports[j]
-			if port.Name != httpPort.Name {
-				continue
-			}
-			if port.ContainerPort != httpPort.ContainerPort || port.Protocol != httpPort.Protocol {
-				port.Protocol = httpPort.Protocol
-				port.ContainerPort = httpPort.ContainerPort
-				changed = true
-			}
-			return changed
-		}
-		container.Ports = append(container.Ports, httpPort)
-		return true
+		result.WithFieldRef(field)
 	}
-	pod.Containers = append(pod.Containers, want)
-	return true
+	if ref := source.ResourceFieldRef; ref != nil {
+		field := coreapply.ResourceFieldSelector().WithResource(ref.Resource)
+		if ref.ContainerName != "" {
+			field.WithContainerName(ref.ContainerName)
+		}
+		if !ref.Divisor.IsZero() {
+			field.WithDivisor(ref.Divisor.DeepCopy())
+		}
+		result.WithResourceFieldRef(field)
+	}
+	if ref := source.ConfigMapKeyRef; ref != nil {
+		key := coreapply.ConfigMapKeySelector().WithName(ref.Name).WithKey(ref.Key)
+		if ref.Optional != nil {
+			key.WithOptional(*ref.Optional)
+		}
+		result.WithConfigMapKeyRef(key)
+	}
+	if ref := source.SecretKeyRef; ref != nil {
+		key := coreapply.SecretKeySelector().WithName(ref.Name).WithKey(ref.Key)
+		if ref.Optional != nil {
+			key.WithOptional(*ref.Optional)
+		}
+		result.WithSecretKeyRef(key)
+	}
+	if ref := source.FileKeyRef; ref != nil {
+		key := coreapply.FileKeySelector().WithVolumeName(ref.VolumeName).WithPath(ref.Path).WithKey(ref.Key)
+		if ref.Optional != nil {
+			key.WithOptional(*ref.Optional)
+		}
+		result.WithFileKeyRef(key)
+	}
+	return result
+}
+
+func envFromForAgent(source corev1.EnvFromSource) *coreapply.EnvFromSourceApplyConfiguration {
+	result := coreapply.EnvFromSource()
+	if source.Prefix != "" {
+		result.WithPrefix(source.Prefix)
+	}
+	if ref := source.ConfigMapRef; ref != nil {
+		config := coreapply.ConfigMapEnvSource().WithName(ref.Name)
+		if ref.Optional != nil {
+			config.WithOptional(*ref.Optional)
+		}
+		result.WithConfigMapRef(config)
+	}
+	if ref := source.SecretRef; ref != nil {
+		secret := coreapply.SecretEnvSource().WithName(ref.Name)
+		if ref.Optional != nil {
+			secret.WithOptional(*ref.Optional)
+		}
+		result.WithSecretRef(secret)
+	}
+	return result
+}
+
+// createDeployment uses POST so a stale cache miss cannot overwrite another workload.
+func (r *AgentReconciler) createDeployment(
+	ctx context.Context, desired *appsapply.DeploymentApplyConfiguration,
+) (*appsv1.Deployment, error) {
+	// Create needs a concrete object. Use the same desired fields as subsequent applies.
+	data, err := json.Marshal(desired)
+	if err != nil {
+		return nil, fmt.Errorf("encode Deployment intent: %w", err)
+	}
+	d := &appsv1.Deployment{}
+	if err := json.Unmarshal(data, d); err != nil {
+		return nil, fmt.Errorf("decode Deployment for creation: %w", err)
+	}
+	if err := r.Create(ctx, d, client.FieldOwner(creationManager)); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// finishDeploymentCreation can be retried after a crash between Create and Patch.
+// Only transfer the fields recorded by our dedicated creation manager.
+func (r *AgentReconciler) finishDeploymentCreation(ctx context.Context, d *appsv1.Deployment) error {
+	patch, err := csaupgrade.UpgradeManagedFieldsPatch(d, sets.New(creationManager), workloadManager)
+	if err != nil {
+		return fmt.Errorf("prepare Deployment field ownership: %w", err)
+	}
+	if len(patch) == 0 {
+		return nil
+	}
+	return r.Patch(ctx, d, client.RawPatch(types.JSONPatchType, patch))
 }
 
 func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) (*appsv1.Deployment, error) {
-	log := logf.FromContext(ctx)
 	key := client.ObjectKeyFromObject(agent)
-	var existing appsv1.Deployment
-	err := r.Get(ctx, key, &existing)
-	if err == nil {
-		if !metav1.IsControlledBy(&existing, agent) {
-			return nil, fmt.Errorf("deployment %s is not controlled by Agent UID %s", key, agent.UID)
-		}
-
-		if !existing.DeletionTimestamp.IsZero() {
-			return &existing, nil
-		}
-		if syncDeploymentSpec(&existing.Spec, &agent.Spec) {
-			if err := r.Update(ctx, &existing); err != nil {
-				return nil, err
-			}
-			log.Info("Updated Deployment", "deployment", existing.Name)
-		}
-		return &existing, nil
+	existing := &appsv1.Deployment{}
+	desired := deploymentForAgent(agent)
+	err := r.Get(ctx, key, existing)
+	if apierrors.IsNotFound(err) {
+		// If another creator wins, Create returns AlreadyExists. Retry from the ownership check.
+		existing, err = r.createDeployment(ctx, desired)
 	}
-	if !apierrors.IsNotFound(err) {
+	if err != nil {
+		return nil, err
+	}
+	if !metav1.IsControlledBy(existing, agent) {
+		return nil, fmt.Errorf("deployment %s is not controlled by Agent UID %s", key, agent.UID)
+	}
+	if !existing.DeletionTimestamp.IsZero() {
+		return existing, nil
+	}
+	if err := r.finishDeploymentCreation(ctx, existing); err != nil {
 		return nil, err
 	}
 
-	deployment := deploymentForAgent(agent)
-	if err := ctrl.SetControllerReference(
-		agent,
-		deployment,
-		r.Scheme,
-	); err != nil {
+	// An application-specific handler cannot coexist with the default TCP probe.
+	for _, c := range existing.Spec.Template.Spec.Containers {
+		if c.Name == "agent" && c.ReadinessProbe != nil && c.ReadinessProbe.TCPSocket == nil {
+			desired.Spec.Template.Spec.Containers[0].ReadinessProbe = nil
+		}
+	}
+
+	// Bind the write to the exact Deployment version whose ownership we checked.
+	desired.WithUID(existing.UID).WithResourceVersion(existing.ResourceVersion)
+	data, err := json.Marshal(desired)
+	if err != nil {
+		return nil, fmt.Errorf("encode Deployment apply configuration: %w", err)
+	}
+	// Decode the apply response into a full Deployment for status, avoiding a stale cache read.
+	applied := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+	patch := client.RawPatch(types.ApplyPatchType, data)
+	if err := r.Patch(ctx, applied, patch, client.FieldOwner(workloadManager), client.ForceOwnership); err != nil {
 		return nil, err
 	}
-	if err := r.Create(ctx, deployment); err != nil {
-		// A stale cache or concurrent creation can produce AlreadyExists.
-		// Retry through the normal error path so ownership is checked again.
-		return nil, err
-	}
-	log.Info("Created Deployment", "deployment", deployment.Name)
-	return deployment, nil
+	return applied, nil
 }

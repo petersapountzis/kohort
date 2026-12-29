@@ -5,6 +5,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -34,10 +35,14 @@ func setAgentStatus(a *api.Agent, d *appsv1.Deployment, svc *corev1.Service, dep
 		})
 	}
 	if deploymentErr != nil {
-		set(api.ConditionDeploymentReady, metav1.ConditionFalse, "DeploymentReconcileFailed", deploymentErr.Error())
+		reason := "DeploymentReconcileFailed"
+		if apierrors.HasStatusCause(deploymentErr, metav1.CauseTypeFieldManagerConflict) {
+			reason = "DeploymentFieldConflict"
+		}
+		set(api.ConditionDeploymentReady, metav1.ConditionFalse, reason, deploymentErr.Error())
 		set(api.ConditionServiceReady, metav1.ConditionUnknown, "NotChecked", "Service reconciliation was skipped")
 		set(api.ConditionAvailable, metav1.ConditionUnknown, "AvailabilityUnknown", "Deployment could not be verified")
-		set(api.ConditionReady, metav1.ConditionFalse, "DeploymentReconcileFailed", "Deployment reconciliation failed")
+		set(api.ConditionReady, metav1.ConditionFalse, reason, "Deployment reconciliation failed")
 		return
 	}
 

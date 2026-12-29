@@ -5,9 +5,12 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apps "k8s.io/client-go/applyconfigurations/apps/v1"
+	core "k8s.io/client-go/applyconfigurations/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -18,6 +21,16 @@ var _ = Describe("Agent controller", func() {
 	var agent *api.Agent
 	var req reconcile.Request
 	var r *AgentReconciler
+
+	const modelVariable = "MODEL"
+	telemetryVariable := corev1.EnvVar{Name: "OTEL_SERVICE_NAME", Value: "echo"}
+	applyTelemetry := func() {
+		GinkgoHelper()
+		telemetry := core.Container().WithName("agent").WithEnv(core.EnvVar().WithName(telemetryVariable.Name).WithValue(telemetryVariable.Value))
+		cfg := apps.Deployment(agent.Name, agent.Namespace).WithSpec(apps.DeploymentSpec().
+			WithTemplate(core.PodTemplateSpec().WithSpec(core.PodSpec().WithContainers(telemetry))))
+		Expect(k8sClient.Apply(ctx, cfg, client.FieldOwner("telemetry-lab"))).To(Succeed())
+	}
 
 	BeforeEach(func() {
 		agent = &api.Agent{
@@ -31,7 +44,7 @@ var _ = Describe("Agent controller", func() {
 			// envtest runs without the Kubernetes garbage collector.
 			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, svc))).To(Succeed())
-			d := deploymentForAgent(agent)
+			d := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, d))).To(Succeed())
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, agent))).To(Succeed())
 		})
@@ -188,11 +201,47 @@ var _ = Describe("Agent controller", func() {
 		Expect(svc.ResourceVersion).To(Equal(version))
 	})
 
+	It("refuses to overwrite a concurrent creator or transfer its fields", func() {
+		other := agent.DeepCopy()
+		other.UID = "other-agent"
+		d, err := r.createDeployment(ctx, deploymentForAgent(other))
+		Expect(err).NotTo(HaveOccurred())
+		version := d.ResourceVersion
+		_, err = r.createDeployment(ctx, deploymentForAgent(agent))
+		Expect(apierrors.IsAlreadyExists(err)).To(BeTrue())
+		_, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).To(MatchError(ContainSubstring("not controlled")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.ResourceVersion).To(Equal(version))
+		Expect(metav1.IsControlledBy(d, other)).To(BeTrue())
+	})
+
+	It("resumes an interrupted creation and preserves another manager's environment", func() {
+		agent.Spec.Runtime.Env = []corev1.EnvVar{{Name: modelVariable, Value: "small"}}
+		d, err := r.createDeployment(ctx, deploymentForAgent(agent))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(metav1.IsControlledBy(d, agent)).To(BeTrue())
+		Expect(d.Spec.Template.Spec.Containers[0].Env).To(Equal(agent.Spec.Runtime.Env))
+
+		applyTelemetry()
+		Expect(apierrors.IsConflict(r.finishDeploymentCreation(ctx, d))).To(BeTrue())
+
+		By("retrying with only the state persisted on the API server")
+		agent.Spec.Runtime.Env = nil
+		fresh, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		again, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.ResourceVersion).To(Equal(fresh.ResourceVersion))
+		Expect(fresh.Spec.Template.Spec.Containers[0].Env).To(ConsistOf(telemetryVariable))
+	})
+
 	It("creates an owned Deployment once and replaces it after deletion", func() {
 		_, err := r.Reconcile(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
 		d := &appsv1.Deployment{}
 		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.OwnerReferences).To(ConsistOf(*metav1.NewControllerRef(agent, api.SchemeGroupVersion.WithKind("Agent"))))
 		Expect(metav1.IsControlledBy(d, agent)).To(BeTrue())
 		Expect(d.Spec.Template.Spec.Containers[0].Image).To(Equal(agent.Spec.Runtime.Image))
 		Expect(d.Spec.Replicas).To(Equal(agent.Spec.Replicas))
@@ -222,7 +271,8 @@ var _ = Describe("Agent controller", func() {
 			return d
 		}
 		d := reconcile()
-		d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "FOO", Value: "bar"}}
+		external := corev1.EnvVar{Name: "FOO", Value: "bar"}
+		d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{external}
 		Expect(k8sClient.Update(ctx, d)).To(Succeed())
 
 		agent.Spec.Runtime.Env = []corev1.EnvVar{{Name: "MODE", Value: "test"}}
@@ -232,7 +282,7 @@ var _ = Describe("Agent controller", func() {
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		d = reconcile()
 		c := d.Spec.Template.Spec.Containers[0]
-		Expect(c.Env).To(Equal(agent.Spec.Runtime.Env))
+		Expect(c.Env).To(ConsistOf(agent.Spec.Runtime.Env[0], external))
 		Expect(c.EnvFrom).To(Equal(agent.Spec.Runtime.EnvFrom))
 		Expect(reconcile().ResourceVersion).To(Equal(d.ResourceVersion))
 
@@ -240,8 +290,65 @@ var _ = Describe("Agent controller", func() {
 		agent.Spec.Runtime.EnvFrom = nil
 		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
 		c = reconcile().Spec.Template.Spec.Containers[0]
-		Expect(c.Env).To(BeEmpty())
+		Expect(c.Env).To(ConsistOf(external))
 		Expect(c.EnvFrom).To(BeEmpty())
+	})
+
+	It("rejects duplicate names and retains environment expansion order", func() {
+		agent.Spec.Runtime.Env = []corev1.EnvVar{{Name: "Z", Value: "first"}, {Name: "Z", Value: "$(Z)"}}
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, agent))).To(BeTrue())
+		agent.Spec.Runtime.Env[1].Name = "A"
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		d, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Containers[0].Env).To(Equal(agent.Spec.Runtime.Env))
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Containers[0].Env).To(Equal(agent.Spec.Runtime.Env))
+		agent.Spec.Runtime.Env = nil
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Containers[0].Env).To(BeEmpty())
+	})
+
+	It("repairs missing defaults and preserves an application readiness handler", func() {
+		d, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		pod := &d.Spec.Template.Spec
+		pod.AutomountServiceAccountToken = nil
+		pod.Containers[0].Ports = nil
+		pod.Containers[0].ReadinessProbe = nil
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		pod = &d.Spec.Template.Spec
+		Expect(pod.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+		Expect(pod.Containers[0].Ports).To(HaveLen(1))
+		Expect(pod.Containers[0].ReadinessProbe.TCPSocket.Port.StrVal).To(Equal(httpPortName))
+		pod.Containers[0].ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+			Path: "/health", Port: pod.Containers[0].ReadinessProbe.TCPSocket.Port}}}
+		Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Containers[0].ReadinessProbe.HTTPGet.Path).To(Equal("/health"))
+	})
+
+	It("reclaims a conflicting variable and updates the image in the same apply", func() {
+		d, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		c := core.Container().WithName("agent").WithEnv(core.EnvVar().WithName(modelVariable).WithValue("small"))
+		cfg := apps.Deployment(agent.Name, agent.Namespace).WithSpec(apps.DeploymentSpec().
+			WithTemplate(core.PodTemplateSpec().WithSpec(core.PodSpec().WithContainers(c))))
+		Expect(k8sClient.Apply(ctx, cfg, client.FieldOwner("telemetry-lab"))).To(Succeed())
+		agent.Spec.Runtime.Image = "echo:v2"
+		agent.Spec.Runtime.Env = []corev1.EnvVar{{Name: modelVariable, Value: "large"}}
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Spec.Template.Spec.Containers[0].Image).To(Equal(agent.Spec.Runtime.Image))
+		Expect(d.Spec.Template.Spec.Containers[0].Env).To(Equal(agent.Spec.Runtime.Env))
 	})
 
 	It("follows Agent scaling and repairs replica drift without replacing the Pod template", func() {
@@ -317,13 +424,44 @@ var _ = Describe("Agent controller", func() {
 		Expect(d.ResourceVersion).To(Equal(version))
 	})
 
+	It("leaves an unowned Deployment untouched even with matching labels", func() {
+		desired := deploymentForAgent(agent)
+		desired.OwnerReferences = nil
+		d, err := r.createDeployment(ctx, desired)
+		Expect(err).NotTo(HaveOccurred())
+		version := d.ResourceVersion
+		_, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).To(MatchError(ContainSubstring("not controlled by Agent")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.OwnerReferences).To(BeEmpty())
+		Expect(d.ResourceVersion).To(Equal(version))
+	})
+
+	It("skips the handoff and apply while a Deployment is terminating", func() {
+		desired := deploymentForAgent(agent).WithFinalizers("test.kohort.dev/hold")
+		d, err := r.createDeployment(ctx, desired)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			d.Finalizers = nil
+			Expect(k8sClient.Update(ctx, d)).To(Succeed())
+		})
+		Expect(k8sClient.Delete(ctx, d, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.DeletionTimestamp).NotTo(BeNil())
+		agent.Spec.Replicas = new(int32(5))
+		observed, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(observed.ResourceVersion).To(Equal(d.ResourceVersion))
+		Expect(observed.Spec.Replicas).To(Equal(d.Spec.Replicas))
+	})
+
 	It("leaves a previous Agent's Deployment untouched", func() {
-		d := deploymentForAgent(agent)
-		d.Spec.Replicas = new(int32(4))
 		previous := agent.DeepCopy()
 		previous.UID = "previous-uid"
-		d.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(previous, api.SchemeGroupVersion.WithKind("Agent"))}
-		Expect(k8sClient.Create(ctx, d)).To(Succeed())
+		previous.Spec.Replicas = new(int32(4))
+		d, createErr := r.createDeployment(ctx, deploymentForAgent(previous))
+		Expect(createErr).NotTo(HaveOccurred())
 		version := d.ResourceVersion
 		_, err := r.Reconcile(ctx, req)
 		Expect(err).To(MatchError(ContainSubstring("not controlled by Agent")))

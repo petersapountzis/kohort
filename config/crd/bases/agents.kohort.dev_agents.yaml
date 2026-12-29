@@ -74,6 +74,8 @@ spec:
                 description: AgentRuntime defines how an agent is executed.
                 properties:
                   env:
+                    description: Env contains individually managed variables with
+                      unique names.
                     items:
                       description: EnvVar represents an environment variable present
                         in a Container.
@@ -232,7 +234,11 @@ spec:
                       - name
                       type: object
                     type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                   envFrom:
+                    description: EnvFrom is an ordered list managed as a unit.
                     items:
                       description: EnvFromSource represents the source of a set of
                         ConfigMaps or Secrets
@@ -278,6 +284,7 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   image:
                     description: Image identifies the container that will serve the
                       agent.

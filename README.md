@@ -196,9 +196,14 @@ Kohort manages requests and limits on the agent container. Omitting
 See the [text-stats example](examples/a2a/agent.yaml) for explicit CPU and
 memory settings.
 
-Kohort reconciles the entire `env` and `envFrom` lists on the agent container.
-Entries added directly to the Deployment template are removed on reconciliation,
-including when the Agent omits these fields. Changing a referenced ConfigMap or
+Kohort uses Server-Side Apply to reconcile Deployments. Each entry in
+`env` must have a unique name. Kohort enforces the variables declared by
+the Agent and preserves variables with other names added by other managers.
+Removing a variable from the Agent removes it from the Deployment when
+Kohort is its sole field owner. Kubernetes treats `envFrom` as one ordered
+list, so changes to that list apply as a unit.
+
+Changing a referenced ConfigMap or
 Secret does not trigger a rollout. Restart the Deployment to refresh environment
 variables in running workloads.
 
