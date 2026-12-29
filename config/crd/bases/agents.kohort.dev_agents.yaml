@@ -325,6 +325,44 @@ spec:
                 required:
                 - image
                 type: object
+              workspace:
+                description: Workspace mounts writable storage at /workspace in the
+                  agent container.
+                properties:
+                  ephemeral:
+                    description: Ephemeral gives each Pod a separate disk-backed emptyDir.
+                    properties:
+                      sizeLimit:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: SizeLimit bounds scratch storage per Pod, for
+                          example 5Gi.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                        x-kubernetes-validations:
+                        - message: sizeLimit must be positive
+                          rule: quantity(string(self)).isGreaterThan(quantity('0'))
+                    required:
+                    - sizeLimit
+                    type: object
+                  persistent:
+                    description: Persistent mounts the same existing claim in every
+                      replica.
+                    properties:
+                      existingClaim:
+                        description: ExistingClaim names a PersistentVolumeClaim in
+                          the Agent's namespace.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - existingClaim
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: choose exactly one of ephemeral or persistent
+                  rule: has(self.ephemeral) != has(self.persistent)
             required:
             - runtime
             type: object

@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -11,11 +12,44 @@ type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
+	// Workspace mounts writable storage at /workspace in the agent container.
+	// +optional
+	Workspace *AgentWorkspace `json:"workspace,omitempty"`
+
 	// Replicas defaults to one. An explicit zero requests a paused workload.
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// AgentWorkspace selects exactly one storage source for the agent.
+// +kubebuilder:validation:XValidation:rule="has(self.ephemeral) != has(self.persistent)",message="choose exactly one of ephemeral or persistent"
+type AgentWorkspace struct {
+	// Ephemeral gives each Pod a separate disk-backed emptyDir.
+	// +optional
+	Ephemeral *EphemeralWorkspace `json:"ephemeral,omitempty"`
+
+	// Persistent mounts the same existing claim in every replica.
+	// +optional
+	Persistent *PersistentWorkspace `json:"persistent,omitempty"`
+}
+
+// EphemeralWorkspace lasts for the lifetime of one Pod.
+type EphemeralWorkspace struct {
+	// SizeLimit bounds scratch storage per Pod, for example 5Gi.
+	// +kubebuilder:validation:XValidation:rule="quantity(string(self)).isGreaterThan(quantity('0'))",message="sizeLimit must be positive"
+	// +required
+	SizeLimit resource.Quantity `json:"sizeLimit"`
+}
+
+// PersistentWorkspace references storage managed independently of the Agent.
+type PersistentWorkspace struct {
+	// ExistingClaim names a PersistentVolumeClaim in the Agent's namespace.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +required
+	ExistingClaim string `json:"existingClaim"`
 }
 
 // AgentRuntime defines how an agent is executed.

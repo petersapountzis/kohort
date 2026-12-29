@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
@@ -22,6 +23,48 @@ var _ = Describe("Agent API", func() {
 			Expect(errors.IsInvalid(k8sClient.Create(ctx, a))).To(BeTrue(), name)
 		}
 	})
+
+	const (
+		ephemeral     = "ephemeral"
+		persistent    = "persistent"
+		existingClaim = "existingClaim"
+		sizeLimit     = "sizeLimit"
+	)
+	DescribeTable("validates workspace storage at admission", func(workspace map[string]any, valid bool) {
+		// Use raw input so missing, malformed and numeric quantities reach the API server.
+		a := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": api.SchemeGroupVersion.String(), "kind": "Agent",
+			"metadata": map[string]any{"generateName": "workspace-", "namespace": metav1.NamespaceDefault},
+			"spec":     map[string]any{"runtime": map[string]any{"image": "workspace:v1"}, "workspace": workspace},
+		}}
+		err := k8sClient.Create(ctx, a)
+		if err == nil {
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		}
+		if !valid {
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected an admission error, got %v", err)
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		got, found, err := unstructured.NestedMap(a.Object, "spec", "workspace")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(got).To(Equal(workspace))
+	},
+		Entry("accepts disk scratch", map[string]any{ephemeral: map[string]any{sizeLimit: "5Gi"}}, true),
+		Entry("accepts bytes", map[string]any{ephemeral: map[string]any{sizeLimit: int64(4096)}}, true),
+		Entry("accepts a local claim name", map[string]any{persistent: map[string]any{existingClaim: "research.data"}}, true),
+		Entry("rejects empty workspaces", map[string]any{}, false),
+		Entry("rejects two sources", map[string]any{
+			ephemeral: map[string]any{sizeLimit: "1Gi"}, persistent: map[string]any{existingClaim: "data"},
+		}, false),
+		Entry("rejects missing limits", map[string]any{ephemeral: map[string]any{}}, false),
+		Entry("rejects zero", map[string]any{ephemeral: map[string]any{sizeLimit: "0"}}, false),
+		Entry("rejects negative limits", map[string]any{ephemeral: map[string]any{sizeLimit: "-1Gi"}}, false),
+		Entry("rejects invalid quantities", map[string]any{ephemeral: map[string]any{sizeLimit: "5GB"}}, false),
+		Entry("rejects missing claims", map[string]any{persistent: map[string]any{}}, false),
+		Entry("rejects named namespaces", map[string]any{persistent: map[string]any{existingClaim: "other/data"}}, false),
+	)
 
 	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {
 		ctx := context.Background()
