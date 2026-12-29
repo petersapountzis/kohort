@@ -50,7 +50,23 @@ credentials are required.
 | --- | --- | --- | --- |
 | `spec.runtime.image` | Yes | — | Nonempty string |
 | `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
+| `spec.runtime.env` | No | — | Kubernetes environment variables, including value references |
+| `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
+| `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
+| `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
 | `spec.replicas` | No | 1 | Nonnegative integer |
+
+Kohort manages requests and limits on the agent container. Omitting
+`resources` leaves both maps unset in the Deployment template. Namespace
+`LimitRange` defaults can still apply when Kubernetes creates each Pod.
+See the [text-stats example](examples/a2a/agent.yaml) for explicit CPU and
+memory settings.
+
+Kohort reconciles the entire `env` and `envFrom` lists on the agent container.
+Entries added directly to the Deployment template are removed on reconciliation,
+including when the Agent omits these fields. Changing a referenced ConfigMap or
+Secret does not trigger a rollout. Restart the Deployment to refresh environment
+variables in running workloads.
 
 ## Run locally
 
