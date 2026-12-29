@@ -1,72 +1,127 @@
 # Kohort
 
-Kohort is a Kubernetes operator for AI agents. Its namespaced `Agent` resource
-describes a container image, listening port, and desired replica count.
+**Kubernetes-native infrastructure for AI agent workloads.**
 
-Kohort creates a Deployment and a ClusterIP Service for each Agent.
-It recreates either resource after deletion.
-Set the replica count, container image, and declared HTTP port on the Agent.
-Kohort restores these fields if they change directly on the Deployment.
-It preserves sidecars and additional ports. The image must serve HTTP on
-the configured port. Kohort adds a TCP readiness probe when the agent
-container lacks a probe. This checks whether a socket accepts connections.
-Use an application-level check to verify the agent can handle requests.
+Kohort gives platform teams a Kubernetes API for running agents as long-lived
+services or independent tasks. Bring a container image built with your choice
+of language, framework and model provider. The image runs the agent's reasoning
+loop and tools. Kohort manages compute, networking and workspace lifecycle.
 
-Workload Pods have automatic service account token mounting disabled.
-Only grant Agent creation to users trusted to run containers in that namespace.
-This operator does not isolate untrusted code.
+> **Implementation status** — The API below describes the target design.
+> The current controller supports HTTP service Agents. See [Run locally](#run-locally)
+> for a working example. Use trusted images only. Sandbox isolation is pending.
 
-## In-cluster access
+## Execution model
 
-Use the Agent name as the Service name. From the same namespace, clients
-can reach the sample at `http://echo`. From another namespace, use
-`http://echo.default`. Use a DNS label for the Agent name, up to 63 characters
-and starting with a letter.
+An `Agent` defines how to run a workload. An `AgentRun` requests one execution
+of an on-demand Agent. A CI pipeline, an automation service or a developer
+can submit the same resource through the Kubernetes API.
 
-Kohort manages the Service selector and its single TCP port (80). Kubernetes
-resolves the named target port `http` on each selected Pod and maintains
-the corresponding EndpointSlices. The Service IP can change after deletion,
-so clients should use DNS.
+| Mode | Lifetime | Kubernetes resources | How callers interact |
+| --- | --- | --- | --- |
+| Service | Runs until scaled down or deleted | Deployment and ClusterIP Service | Send requests to a stable DNS name |
+| OnDemand | Starts when a run is submitted and exits on completion | Job or sandbox per AgentRun | Submit a task and watch its status |
 
-## Agent configuration
+### Serve an agent
+
+Use the default service mode for an agent that handles requests over HTTP.
+This [text statistics agent](examples/a2a/agent.yaml) implements A2A in
+its own image. Kohort routes traffic through a Kubernetes Service, so other
+HTTP protocols work too.
 
 ```yaml
 apiVersion: agents.kohort.dev/v1alpha1
 kind: Agent
 metadata:
-  name: echo
+  name: text-stats
+  namespace: default
 spec:
   runtime:
-    image: kohort-echo:v2
-  replicas: 2
+    image: kohort-text-stats:v1
+    resources:
+      requests:
+        cpu: 250m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
 ```
 
-The [sample manifest](config/samples/agents_v1alpha1_agent.yaml) runs two
-replicas of a [Python HTTP echo server](examples/echo/server.py) on port 8080.
-The image is built locally and loaded into kind. No registry account or model
-credentials are required.
+### Define an on-demand agent
 
-| Field | Required | Default | Constraints |
-| --- | --- | --- | --- |
-| `spec.runtime.image` | Yes | — | Nonempty string |
-| `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
-| `spec.runtime.env` | No | — | Kubernetes environment variables, including value references |
-| `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
-| `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
-| `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
-| `spec.replicas` | No | 1 | Nonnegative integer |
+A team can publish a code review runtime once and reuse it across repositories.
+The definition sets the image, per-run resources and execution policy.
+An idle definition consumes no dedicated Pods.
 
-Kohort manages requests and limits on the agent container. Omitting
-`resources` leaves both maps unset in the Deployment template. Namespace
-`LimitRange` defaults can still apply when Kubernetes creates each Pod.
-See the [text-stats example](examples/a2a/agent.yaml) for explicit CPU and
-memory settings.
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: code-reviewer
+spec:
+  executionMode: OnDemand
+  runtime:
+    image: registry.example.com/agents/code-reviewer:v1
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 4Gi
+  sandboxProfileRef:
+    name: restricted
+```
 
-Kohort reconciles the entire `env` and `envFrom` lists on the agent container.
-Entries added directly to the Deployment template are removed on reconciliation,
-including when the Agent omits these fields. Changing a referenced ConfigMap or
-Secret does not trigger a rollout. Restart the Deployment to refresh environment
-variables in running workloads.
+### Submit a task
+
+A pull request workflow can create an `AgentRun` for each revision. Each
+run gets its own process, reasoning context and workspace. Concurrent
+reviews can modify their checkouts independently.
+
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: AgentRun
+metadata:
+  generateName: review-
+spec:
+  agentRef:
+    name: code-reviewer
+  task:
+    instruction: Review the checkout for breaking API changes and write a report.
+  workspace:
+    git:
+      repository: https://github.com/petersapountzis/kohort.git
+      revision: 44f1ac0dd727689fc7f97a9f9fcb4478ac4711ca
+    ephemeral:
+      size: 2Gi
+  timeoutSeconds: 900
+```
+
+Kohort resolves the Agent configuration at the start of each run so later
+edits apply to future runs. The run controller provisions the workspace,
+starts the runtime and tracks completion. Callers watch `AgentRun.status`
+for progress, failure reasons and artifact references. The runtime writes
+the report to artifact storage before the workspace is reclaimed.
+
+## Architecture
+
+```text
+Kubernetes API
+  ├── Agent (Service)
+  │     ├── Deployment ──► Agent Pods
+  │     └── Service ─────► HTTP endpoint
+  │
+  └── AgentRun ──────────► Agent (OnDemand)
+        └── Job or sandbox
+              ├── Agent runtime
+              └── Per-run workspace
+```
+
+The caller decides which tasks to submit and how to use the results.
+The operator reconciles Kubernetes resources for each workload. Platform
+teams define isolation policies through sandbox profiles, independently
+of the agent image.
 
 ## Run locally
 
@@ -106,6 +161,67 @@ The port forward targets a single Pod. Restart it if that Pod is replaced.
 
 Stop the controller with Ctrl-C. To delete the local cluster and its
 workloads, run `task cluster:down`.
+
+## Service Agent API
+
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: echo
+spec:
+  runtime:
+    image: kohort-echo:v2
+  replicas: 2
+```
+
+The [sample manifest](config/samples/agents_v1alpha1_agent.yaml) runs two
+replicas of a [Python HTTP echo server](examples/echo/server.py) on port 8080.
+The image is built locally and loaded into kind. No registry account or model
+credentials are required.
+
+| Field | Required | Default | Constraints |
+| --- | --- | --- | --- |
+| `spec.runtime.image` | Yes | — | Nonempty string |
+| `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
+| `spec.runtime.env` | No | — | Kubernetes environment variables, including value references |
+| `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
+| `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
+| `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
+| `spec.replicas` | No | 1 | Nonnegative integer |
+
+Kohort manages requests and limits on the agent container. Omitting
+`resources` leaves both maps unset in the Deployment template. Namespace
+`LimitRange` defaults can still apply when Kubernetes creates each Pod.
+See the [text-stats example](examples/a2a/agent.yaml) for explicit CPU and
+memory settings.
+
+Kohort reconciles the entire `env` and `envFrom` lists on the agent container.
+Entries added directly to the Deployment template are removed on reconciliation,
+including when the Agent omits these fields. Changing a referenced ConfigMap or
+Secret does not trigger a rollout. Restart the Deployment to refresh environment
+variables in running workloads.
+
+Kohort creates a Deployment and a ClusterIP Service for each Agent.
+It recreates either resource after deletion.
+Set the replica count, container image, and declared HTTP port on the Agent.
+Kohort restores these fields if they change directly on the Deployment.
+It preserves sidecars and additional ports. The image must serve HTTP on
+the configured port. Kohort adds a TCP readiness probe when the agent
+container lacks a probe. This checks whether a socket accepts connections.
+Use an application-level check to verify the agent can handle requests.
+
+## In-cluster access
+
+Use the Agent name as the Service name. From the same namespace, clients
+can reach the sample at `http://echo`. From another namespace, use
+`http://echo.default`. Use a DNS label for the Agent name, up to 63 characters
+and starting with a letter.
+
+Kohort manages the Service selector and its single TCP port (80). Kubernetes
+resolves the named target port `http` on each selected Pod and maintains
+the corresponding EndpointSlices. The Service IP can change after deletion,
+so clients should use DNS.
 
 ## Agent status
 
@@ -155,6 +271,12 @@ The [sample](examples/a2a/agent.yaml) uses the name `text-stats`, namespace
 `default` and cluster domain `cluster.local`. The Dockerfile sets `A2A_URL`
 to match these settings. The example client handles discovery. The operator
 manages the Deployment and Service without fetching Agent Cards.
+
+## Security
+
+Workload Pods have automatic service account token mounting disabled.
+Only grant Agent creation to users trusted to run containers in that namespace.
+This operator does not isolate untrusted code.
 
 ## Development
 
