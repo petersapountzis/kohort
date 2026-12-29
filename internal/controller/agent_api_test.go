@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,17 +26,22 @@ var _ = Describe("Agent API", func() {
 	})
 
 	const (
-		ephemeral     = "ephemeral"
-		persistent    = "persistent"
-		existingClaim = "existingClaim"
-		sizeLimit     = "sizeLimit"
+		workspaceKey = "workspace"
+		sizeKey      = "sizeLimit"
+		mountsKey    = "persistentMounts"
 	)
-	DescribeTable("validates workspace storage at admission", func(workspace map[string]any, valid bool) {
-		// Use raw input so missing, malformed and numeric quantities reach the API server.
+	mount := func(claim, path string) any { return map[string]any{"claimName": claim, "mountPath": path} }
+	storage := func(path string) map[string]any {
+		return map[string]any{mountsKey: []any{mount("research.data", path)}}
+	}
+	scratch := func(limit any) map[string]any { return map[string]any{workspaceKey: map[string]any{sizeKey: limit}} }
+	DescribeTable("validates storage at admission", func(fields map[string]any, valid bool) {
+		spec := map[string]any{"runtime": map[string]any{"image": "workspace:v1"}}
+		maps.Copy(spec, fields)
 		a := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": api.SchemeGroupVersion.String(), "kind": "Agent",
 			"metadata": map[string]any{"generateName": "workspace-", "namespace": metav1.NamespaceDefault},
-			"spec":     map[string]any{"runtime": map[string]any{"image": "workspace:v1"}, "workspace": workspace},
+			"spec":     spec,
 		}}
 		err := k8sClient.Create(ctx, a)
 		if err == nil {
@@ -46,24 +52,32 @@ var _ = Describe("Agent API", func() {
 			return
 		}
 		Expect(err).NotTo(HaveOccurred())
-		got, found, err := unstructured.NestedMap(a.Object, "spec", "workspace")
+		got, found, err := unstructured.NestedMap(a.Object, "spec", workspaceKey)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
-		Expect(got).To(Equal(workspace))
+		want := map[string]any{"enabled": true, sizeKey: "1Gi"}
+		if cfg, ok := fields[workspaceKey].(map[string]any); ok {
+			maps.Copy(want, cfg)
+		}
+		Expect(got).To(Equal(want))
 	},
-		Entry("accepts disk scratch", map[string]any{ephemeral: map[string]any{sizeLimit: "5Gi"}}, true),
-		Entry("accepts bytes", map[string]any{ephemeral: map[string]any{sizeLimit: int64(4096)}}, true),
-		Entry("accepts a local claim name", map[string]any{persistent: map[string]any{existingClaim: "research.data"}}, true),
-		Entry("rejects empty workspaces", map[string]any{}, false),
-		Entry("rejects two sources", map[string]any{
-			ephemeral: map[string]any{sizeLimit: "1Gi"}, persistent: map[string]any{existingClaim: "data"},
-		}, false),
-		Entry("rejects missing limits", map[string]any{ephemeral: map[string]any{}}, false),
-		Entry("rejects zero", map[string]any{ephemeral: map[string]any{sizeLimit: "0"}}, false),
-		Entry("rejects negative limits", map[string]any{ephemeral: map[string]any{sizeLimit: "-1Gi"}}, false),
-		Entry("rejects invalid quantities", map[string]any{ephemeral: map[string]any{sizeLimit: "5GB"}}, false),
-		Entry("rejects missing claims", map[string]any{persistent: map[string]any{}}, false),
-		Entry("rejects named namespaces", map[string]any{persistent: map[string]any{existingClaim: "other/data"}}, false),
+		Entry("defaults omitted workspace", map[string]any{}, true),
+		Entry("accepts custom scratch", scratch("5Gi"), true),
+		Entry("accepts bytes", scratch(int64(4096)), true),
+		Entry("rejects zero", scratch("0"), false),
+		Entry("rejects negative limits", scratch("-1Gi"), false),
+		Entry("rejects invalid quantities", scratch("5GB"), false),
+		Entry("accepts absolute paths", storage("/root/.cache"), true),
+		Entry("rejects duplicate paths", map[string]any{mountsKey: []any{mount("one", "/shared"), mount("two", "/shared")}}, false),
+		Entry("rejects namespaced claims", map[string]any{mountsKey: []any{mount("other/data", "/data")}}, false),
+		Entry("rejects missing claim names", map[string]any{mountsKey: []any{map[string]any{"mountPath": "/files"}}}, false),
+		Entry("rejects relative paths", storage("data"), false),
+		Entry("rejects parent segments", storage("/tmp/../data"), false),
+		Entry("rejects dot segments", storage("/./data"), false),
+		Entry("rejects repeated separators", storage("/tmp//data"), false),
+		Entry("rejects shadowing scratch", storage("/workspace"), false),
+		Entry("allows replacing disabled scratch", map[string]any{workspaceKey: map[string]any{"enabled": false},
+			mountsKey: []any{mount("data", "/workspace")}}, true),
 	)
 
 	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {

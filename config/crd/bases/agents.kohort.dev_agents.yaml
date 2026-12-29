@@ -63,6 +63,36 @@ spec:
           spec:
             description: spec defines the desired state of Agent
             properties:
+              persistentMounts:
+                description: PersistentMounts attach existing claims independently
+                  of the scratch workspace.
+                items:
+                  description: PersistentMount references storage managed independently
+                    of the Agent.
+                  properties:
+                    claimName:
+                      description: ClaimName names a PersistentVolumeClaim in the
+                        Agent's namespace.
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    mountPath:
+                      description: |-
+                        MountPath is a unique absolute directory path in the agent container.
+                        Use a clean path without empty segments, "." or "..".
+                      pattern: ^(/([.]?[^./:\x00]|[.][.][^/:\x00])[^/:\x00]*)+$
+                      type: string
+                    readOnly:
+                      description: ReadOnly requests a read-only mount.
+                      type: boolean
+                  required:
+                  - claimName
+                  - mountPath
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - mountPath
+                x-kubernetes-list-type: map
               replicas:
                 default: 1
                 description: Replicas defaults to one. An explicit zero requests a
@@ -326,46 +356,34 @@ spec:
                 - image
                 type: object
               workspace:
+                default: {}
                 description: Workspace mounts writable storage at /workspace in the
                   agent container.
                 properties:
-                  ephemeral:
-                    description: Ephemeral gives each Pod a separate disk-backed emptyDir.
-                    properties:
-                      sizeLimit:
-                        anyOf:
-                        - type: integer
-                        - type: string
-                        description: SizeLimit bounds scratch storage per Pod, for
-                          example 5Gi.
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                        x-kubernetes-validations:
-                        - message: sizeLimit must be positive
-                          rule: quantity(string(self)).isGreaterThan(quantity('0'))
-                    required:
-                    - sizeLimit
-                    type: object
-                  persistent:
-                    description: Persistent mounts the same existing claim in every
-                      replica.
-                    properties:
-                      existingClaim:
-                        description: ExistingClaim names a PersistentVolumeClaim in
-                          the Agent's namespace.
-                        maxLength: 253
-                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                        type: string
-                    required:
-                    - existingClaim
-                    type: object
+                  enabled:
+                    default: true
+                    description: Enabled mounts scratch storage at /workspace.
+                    type: boolean
+                  sizeLimit:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 1Gi
+                    description: SizeLimit bounds scratch storage per Pod.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: sizeLimit must be positive
+                      rule: quantity(string(self)).isGreaterThan(quantity('0'))
                 type: object
-                x-kubernetes-validations:
-                - message: choose exactly one of ephemeral or persistent
-                  rule: has(self.ephemeral) != has(self.persistent)
             required:
             - runtime
             type: object
+            x-kubernetes-validations:
+            - message: disable the scratch workspace before mounting a claim at /workspace
+              rule: '!has(self.persistentMounts) || (has(self.workspace) && has(self.workspace.enabled)
+                && !self.workspace.enabled) || self.persistentMounts.all(m, m.mountPath
+                != ''/workspace'')'
           status:
             description: status defines the observed state of Agent
             properties:

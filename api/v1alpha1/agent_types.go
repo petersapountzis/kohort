@@ -8,13 +8,21 @@ import (
 )
 
 // AgentSpec describes the workload requested by the user.
+// +kubebuilder:validation:XValidation:rule="!has(self.persistentMounts) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.persistentMounts.all(m, m.mountPath != '/workspace')",message="disable the scratch workspace before mounting a claim at /workspace"
 type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
 	// Workspace mounts writable storage at /workspace in the agent container.
+	// +kubebuilder:default={}
 	// +optional
 	Workspace *AgentWorkspace `json:"workspace,omitempty"`
+
+	// PersistentMounts attach existing claims independently of the scratch workspace.
+	// +listType=map
+	// +listMapKey=mountPath
+	// +optional
+	PersistentMounts []PersistentMount `json:"persistentMounts,omitempty"`
 
 	// Replicas defaults to one. An explicit zero requests a paused workload.
 	// +kubebuilder:default=1
@@ -23,33 +31,37 @@ type AgentSpec struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 
-// AgentWorkspace selects exactly one storage source for the agent.
-// +kubebuilder:validation:XValidation:rule="has(self.ephemeral) != has(self.persistent)",message="choose exactly one of ephemeral or persistent"
+// AgentWorkspace provides a separate disk-backed emptyDir for each Pod.
 type AgentWorkspace struct {
-	// Ephemeral gives each Pod a separate disk-backed emptyDir.
+	// Enabled mounts scratch storage at /workspace.
+	// +kubebuilder:default=true
 	// +optional
-	Ephemeral *EphemeralWorkspace `json:"ephemeral,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
 
-	// Persistent mounts the same existing claim in every replica.
-	// +optional
-	Persistent *PersistentWorkspace `json:"persistent,omitempty"`
-}
-
-// EphemeralWorkspace lasts for the lifetime of one Pod.
-type EphemeralWorkspace struct {
-	// SizeLimit bounds scratch storage per Pod, for example 5Gi.
+	// SizeLimit bounds scratch storage per Pod.
+	// +kubebuilder:default="1Gi"
 	// +kubebuilder:validation:XValidation:rule="quantity(string(self)).isGreaterThan(quantity('0'))",message="sizeLimit must be positive"
-	// +required
-	SizeLimit resource.Quantity `json:"sizeLimit"`
+	// +optional
+	SizeLimit *resource.Quantity `json:"sizeLimit,omitempty"`
 }
 
-// PersistentWorkspace references storage managed independently of the Agent.
-type PersistentWorkspace struct {
-	// ExistingClaim names a PersistentVolumeClaim in the Agent's namespace.
+// PersistentMount references storage managed independently of the Agent.
+type PersistentMount struct {
+	// ClaimName names a PersistentVolumeClaim in the Agent's namespace.
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +required
-	ExistingClaim string `json:"existingClaim"`
+	ClaimName string `json:"claimName"`
+
+	// MountPath is a unique absolute directory path in the agent container.
+	// Use a clean path without empty segments, "." or "..".
+	// +kubebuilder:validation:Pattern=`^(/([.]?[^./:\x00]|[.][.][^/:\x00])[^/:\x00]*)+$`
+	// +required
+	MountPath string `json:"mountPath"`
+
+	// ReadOnly requests a read-only mount.
+	// +optional
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // AgentRuntime defines how an agent is executed.
