@@ -189,6 +189,8 @@ credentials are required.
 | `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
 | `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
 | `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
+| `spec.serviceAccountName` | No | Namespace default | Existing ServiceAccount in the Agent namespace |
+| `spec.automountServiceAccountToken` | No | `false` | Mount Kubernetes API credentials in workload Pods |
 | `spec.workspace.enabled` | No | `true` | Mount a private scratch directory at `/workspace` |
 | `spec.workspace.sizeLimit` | No | `1Gi` | Positive storage quantity per Pod |
 | `spec.persistentMounts` | No | — | Existing PVCs in the Agent namespace, keyed by mount path |
@@ -345,8 +347,29 @@ manages the Deployment and Service without fetching Agent Cards.
 
 ## Security
 
-Workload Pods have automatic service account token mounting disabled.
-Only grant Agent creation to users trusted to run containers in that namespace.
+Set `spec.serviceAccountName` to run the workload under an existing ServiceAccount
+in the Agent's namespace. If omitted or cleared, Kohort selects the
+namespace's `default` account. A missing account prevents Pod creation.
+Kohort does not create ServiceAccounts or RBAC bindings.
+
+Automatic token mounting is disabled by default. For a workload that calls the
+Kubernetes API, select a least-privileged account and opt in explicitly.
+
+```yaml
+spec:
+  serviceAccountName: diagnostics-agent
+  automountServiceAccountToken: true
+  runtime:
+    image: diagnostics-agent:v1
+```
+
+Kohort sets the flag on the Pod template, overriding the ServiceAccount's
+automount setting. Clearing the flag restores `false`. Kubernetes handles
+token projection and rotation. The account's existing permissions still apply.
+
+Users who can create or edit Agents can select any ServiceAccount in the
+namespace unless admission policy restricts that choice. Only grant those
+permissions to users trusted to run workloads under those identities.
 This operator does not isolate untrusted code.
 
 ## Development
