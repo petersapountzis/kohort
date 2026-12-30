@@ -14,6 +14,10 @@ type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
+	// Security configures the agent container inline.
+	// +optional
+	Security *SecuritySpec `json:"security,omitempty"`
+
 	// ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
 	// Omit it to use the namespace default.
 	// +kubebuilder:validation:MaxLength=253
@@ -42,6 +46,21 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// SecuritySpec configures how the agent process runs inside its container.
+type SecuritySpec struct {
+	// RunAsUser overrides the image's user with a non-root Linux UID.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=4294967294
+	// +optional
+	RunAsUser *int64 `json:"runAsUser,omitempty"`
+
+	// ReadOnlyRootFilesystem keeps the container root filesystem read-only by default.
+	// Writable volumes such as /workspace remain writable.
+	// +kubebuilder:default=true
+	// +optional
+	ReadOnlyRootFilesystem *bool `json:"readOnlyRootFilesystem,omitempty"`
 }
 
 // AgentWorkspace provides a separate disk-backed emptyDir for each Pod.

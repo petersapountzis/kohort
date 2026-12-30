@@ -25,6 +25,32 @@ var _ = Describe("Agent API", func() {
 		}
 	})
 
+	It("distinguishes omitted security from inline settings and preserves explicit false", func() {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "security-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/runtime:v1"}},
+		}
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Security).To(BeNil())
+
+		a.Spec.Security = &api.SecuritySpec{}
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		Expect(a.Spec.Security.ReadOnlyRootFilesystem).To(HaveValue(BeTrue()))
+		Expect(a.Spec.Security.RunAsUser).To(BeNil())
+
+		a.Spec.Security.RunAsUser = new(int64(1000))
+		a.Spec.Security.ReadOnlyRootFilesystem = new(false)
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		Expect(a.Spec.Security.ReadOnlyRootFilesystem).To(HaveValue(BeFalse()))
+		Expect(a.Spec.Security.RunAsUser).To(HaveValue(Equal(int64(1000))))
+
+		for _, uid := range []int64{-1, 0, 4294967295} {
+			a.Spec.Security.RunAsUser = new(uid)
+			Expect(errors.IsInvalid(k8sClient.Update(ctx, a))).To(BeTrue(), "UID %d", uid)
+		}
+	})
+
 	DescribeTable("validates a local ServiceAccount reference", func(name string, valid bool) {
 		a := &api.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "identity-", Namespace: metav1.NamespaceDefault},

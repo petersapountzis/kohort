@@ -441,6 +441,23 @@ spec:
                 required:
                 - image
                 type: object
+              security:
+                description: Security configures the agent container inline.
+                properties:
+                  readOnlyRootFilesystem:
+                    default: true
+                    description: |-
+                      ReadOnlyRootFilesystem keeps the container root filesystem read-only by default.
+                      Writable volumes such as /workspace remain writable.
+                    type: boolean
+                  runAsUser:
+                    description: RunAsUser overrides the image's user with a non-root
+                      Linux UID.
+                    format: int64
+                    maximum: 4294967294
+                    minimum: 1
+                    type: integer
+                type: object
               serviceAccountName:
                 description: |-
                   ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
