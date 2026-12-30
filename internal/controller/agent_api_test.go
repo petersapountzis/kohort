@@ -80,6 +80,44 @@ var _ = Describe("Agent API", func() {
 			mountsKey: []any{mount("data", "/workspace")}}, true),
 	)
 
+	const configDir = "/etc/agent/config"
+	configSource := &api.FileSource{Name: "agent-settings"}
+	secretSource := &api.FileSource{Name: "credentials"}
+	configMount := api.FileMount{MountPath: configDir, ConfigMapRef: configSource}
+	DescribeTable("validates read-only file mounts", func(valid bool, files ...api.FileMount) {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "files-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "files:v1", Files: files}},
+		}
+		err := k8sClient.Create(ctx, a)
+		if err == nil {
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		}
+		if !valid {
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected admission failure, got %v", err)
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(a.Spec.Runtime.Files).To(Equal(files))
+	},
+		Entry("accepts ordered projections", true, api.FileMount{MountPath: configDir, Sources: []api.FileProjection{
+			{SecretRef: secretSource}, {ConfigMapRef: configSource},
+		}}),
+		Entry("rejects mixed shorthand and projections", false, api.FileMount{MountPath: configDir, ConfigMapRef: configSource,
+			Sources: []api.FileProjection{{SecretRef: secretSource}}}),
+		Entry("rejects ambiguous projection entries", false, api.FileMount{MountPath: configDir,
+			Sources: []api.FileProjection{{ConfigMapRef: configSource, SecretRef: secretSource}}}),
+		Entry("rejects empty projection entries", false, api.FileMount{MountPath: configDir, Sources: []api.FileProjection{{}}}),
+		Entry("accepts both kinds in separate directories", true, configMount, api.FileMount{MountPath: "/run/keys", SecretRef: secretSource}),
+		Entry("rejects missing sources", false, api.FileMount{MountPath: configDir}),
+		Entry("rejects two sources", false, api.FileMount{MountPath: configDir, ConfigMapRef: configSource, SecretRef: secretSource}),
+		Entry("rejects repeated directories", false, configMount, api.FileMount{MountPath: configDir, SecretRef: secretSource}),
+		Entry("rejects an empty name", false, api.FileMount{MountPath: configDir, SecretRef: &api.FileSource{}}),
+		Entry("rejects cross-namespace references", false, api.FileMount{MountPath: configDir, ConfigMapRef: &api.FileSource{Name: "other/config"}}),
+		Entry("rejects relative directories", false, api.FileMount{MountPath: "relative", SecretRef: secretSource}),
+		Entry("rejects shadowing the default workspace", false, api.FileMount{MountPath: "/workspace", SecretRef: secretSource}),
+	)
+
 	DescribeTable("validates runtime configuration", func(image string, port int32, valid bool) {
 		ctx := context.Background()
 		a := &api.Agent{

@@ -9,6 +9,7 @@ import (
 
 // AgentSpec describes the workload requested by the user.
 // +kubebuilder:validation:XValidation:rule="!has(self.persistentMounts) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.persistentMounts.all(m, m.mountPath != '/workspace')",message="disable the scratch workspace before mounting a claim at /workspace"
+// +kubebuilder:validation:XValidation:rule="!has(self.runtime.files) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.runtime.files.all(f, f.mountPath != '/workspace')",message="disable the scratch workspace before mounting files at /workspace"
 type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
@@ -64,6 +65,50 @@ type PersistentMount struct {
 	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
+// FileSource names an existing object in the Agent's namespace.
+type FileSource struct {
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +required
+	Name string `json:"name"`
+}
+
+// FileProjection selects one source in an ordered projection.
+// +kubebuilder:validation:XValidation:rule="has(self.configMapRef) != has(self.secretRef)",message="choose exactly one of configMapRef or secretRef"
+type FileProjection struct {
+	// ConfigMapRef supplies configuration files.
+	// +optional
+	ConfigMapRef *FileSource `json:"configMapRef,omitempty"`
+
+	// SecretRef supplies credential files.
+	// +optional
+	SecretRef *FileSource `json:"secretRef,omitempty"`
+}
+
+// FileMount projects all keys into one read-only directory.
+// +kubebuilder:validation:XValidation:rule="has(self.sources) ? !(has(self.configMapRef) || has(self.secretRef)) : has(self.configMapRef) != has(self.secretRef)",message="choose exactly one of configMapRef, secretRef or sources"
+type FileMount struct {
+	// MountPath is a unique absolute directory path in the agent container.
+	// Use a clean path without empty segments, "." or "..".
+	// +kubebuilder:validation:Pattern=`^(/([.]?[^./:\x00]|[.][.][^/:\x00])[^/:\x00]*)+$`
+	// +required
+	MountPath string `json:"mountPath"`
+
+	// ConfigMapRef is shorthand for a single ConfigMap projection.
+	// +optional
+	ConfigMapRef *FileSource `json:"configMapRef,omitempty"`
+
+	// SecretRef is shorthand for a single Secret projection.
+	// +optional
+	SecretRef *FileSource `json:"secretRef,omitempty"`
+
+	// Sources are projected in order. Later sources override earlier filenames.
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +optional
+	Sources []FileProjection `json:"sources,omitempty"`
+}
+
 // AgentRuntime defines how an agent is executed.
 type AgentRuntime struct {
 	// Image identifies the container that will serve the agent.
@@ -88,6 +133,12 @@ type AgentRuntime struct {
 	// +listType=atomic
 	// +optional
 	EnvFrom []corev1.EnvFromSource `json:"envFrom,omitempty"`
+
+	// Files mounts ConfigMaps and Secrets in read-only directories.
+	// +listType=map
+	// +listMapKey=mountPath
+	// +optional
+	Files []FileMount `json:"files,omitempty"`
 
 	// Resources specifies requests and limits per agent container.
 	// +optional
