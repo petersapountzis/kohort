@@ -1,0 +1,15 @@
+# Grants full access to SecurityProfiles.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: kohort
+    app.kubernetes.io/managed-by: kustomize
+  name: securityprofile-admin-role
+rules:
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - securityprofiles
+  verbs:
+  - '*'

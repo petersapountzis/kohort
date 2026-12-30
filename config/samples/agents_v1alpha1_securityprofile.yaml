@@ -1,0 +1,11 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: SecurityProfile
+metadata:
+  name: restricted-internet
+spec:
+  readOnlyRootFilesystem: true
+  egress:
+    mode: AllowList
+    allow:
+      - domain: example.com
+        port: 443

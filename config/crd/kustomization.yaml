@@ -3,6 +3,7 @@
 # It should be run by config/default
 resources:
 - bases/agents.kohort.dev_agents.yaml
+- bases/agents.kohort.dev_securityprofiles.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

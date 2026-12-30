@@ -1,0 +1,130 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: securityprofiles.agents.kohort.dev
+spec:
+  group: agents.kohort.dev
+  names:
+    kind: SecurityProfile
+    listKind: SecurityProfileList
+    plural: securityprofiles
+    singular: securityprofile
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.egress.mode
+      name: Egress
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: SecurityProfile shares container and egress settings among Agents
+          in one namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: SecuritySpec configures the agent container and its Pod's
+              outbound traffic.
+            properties:
+              egress:
+                description: |-
+                  Egress requests outbound restrictions for the entire Pod.
+                  Omit it to leave egress to existing cluster policies.
+                properties:
+                  allow:
+                    description: Allow lists permitted TCP destinations.
+                    items:
+                      description: EgressRule pairs one destination with one TCP port.
+                      properties:
+                        cidr:
+                          description: CIDR is an IPv4 or IPv6 network.
+                          maxLength: 49
+                          type: string
+                          x-kubernetes-validations:
+                          - message: expected a valid network prefix
+                            rule: isCIDR(self)
+                        domain:
+                          description: Domain is an exact lowercase DNS name. Wildcards
+                            are unsupported.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*[.][a-z]([-a-z0-9]{0,61}[a-z0-9])?$
+                          type: string
+                        port:
+                          description: Port is the destination TCP port.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        tls:
+                          description: |-
+                            TLS requires a TLS handshake with SNI matching Domain. Defaults to true
+                            for domain rules on every port. Set false to allow TCP without an SNI check.
+                          type: boolean
+                      required:
+                      - port
+                      type: object
+                      x-kubernetes-validations:
+                      - message: specify exactly one of domain or cidr
+                        rule: has(self.domain) != has(self.cidr)
+                      - message: tls is only supported for domain rules
+                        rule: '!has(self.tls) || has(self.domain)'
+                    maxItems: 256
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  mode:
+                    description: EgressMode selects how Kohort manages outbound connections.
+                    enum:
+                    - AllowAll
+                    - DenyAll
+                    - AllowList
+                    type: string
+                required:
+                - mode
+                type: object
+                x-kubernetes-validations:
+                - message: allow is required only for AllowList and must otherwise
+                    be omitted
+                  rule: (self.mode == 'AllowList') == has(self.allow)
+              readOnlyRootFilesystem:
+                default: true
+                description: |-
+                  ReadOnlyRootFilesystem keeps the container root filesystem read-only by default.
+                  Writable volumes such as /workspace remain writable.
+                type: boolean
+              runAsUser:
+                description: RunAsUser overrides the image's user with a non-root
+                  Linux UID.
+                format: int64
+                maximum: 4294967294
+                minimum: 1
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}
