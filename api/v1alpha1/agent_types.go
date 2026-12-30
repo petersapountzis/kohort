@@ -14,6 +14,18 @@ type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
+	// ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
+	// Omit it to use the namespace default.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +optional
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+
+	// AutomountServiceAccountToken enables Kubernetes API credentials in workload Pods.
+	// +kubebuilder:default=false
+	// +optional
+	AutomountServiceAccountToken *bool `json:"automountServiceAccountToken,omitempty"`
+
 	// Workspace mounts writable storage at /workspace in the agent container.
 	// +kubebuilder:default={}
 	// +optional

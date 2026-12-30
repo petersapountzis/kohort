@@ -63,6 +63,11 @@ spec:
           spec:
             description: spec defines the desired state of Agent
             properties:
+              automountServiceAccountToken:
+                default: false
+                description: AutomountServiceAccountToken enables Kubernetes API credentials
+                  in workload Pods.
+                type: boolean
               persistentMounts:
                 description: PersistentMounts attach existing claims independently
                   of the scratch workspace.
@@ -436,6 +441,13 @@ spec:
                 required:
                 - image
                 type: object
+              serviceAccountName:
+                description: |-
+                  ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
+                  Omit it to use the namespace default.
+                maxLength: 253
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
               workspace:
                 default: {}
                 description: Workspace mounts writable storage at /workspace in the

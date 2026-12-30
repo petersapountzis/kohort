@@ -25,6 +25,33 @@ var _ = Describe("Agent API", func() {
 		}
 	})
 
+	DescribeTable("validates a local ServiceAccount reference", func(name string, valid bool) {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "identity-", Namespace: metav1.NamespaceDefault},
+			Spec: api.AgentSpec{
+				Runtime:            api.AgentRuntime{Image: "example.invalid/identity:v1"},
+				ServiceAccountName: name,
+			},
+		}
+		err := k8sClient.Create(ctx, a)
+		if err == nil {
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		}
+		if !valid {
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected admission failure, got %v", err)
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(a.Spec.ServiceAccountName).To(Equal(name))
+		Expect(a.Spec.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+	},
+		Entry("allows omission", "", true),
+		Entry("allows a DNS subdomain", "research.reader-v1", true),
+		Entry("rejects a namespace prefix", "other/reader", false),
+		Entry("rejects invalid characters", "Agent_Reader", false),
+		Entry("rejects names over 253 characters", strings.Repeat("a", 254), false),
+	)
+
 	const (
 		workspaceKey = "workspace"
 		sizeKey      = "sizeLimit"
