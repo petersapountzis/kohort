@@ -50,6 +50,43 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("selects and clears workload identities without enabling automatic API credentials", func() {
+		const defaultAccount = "default"
+		for _, identity := range []struct{ requested, expected string }{
+			{"", defaultAccount},
+			{"research-reader", "research-reader"},
+			{"research-writer", "research-writer"},
+			{"", defaultAccount},
+		} {
+			agent.Spec.ServiceAccountName = identity.requested
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			pod := d.Spec.Template.Spec
+			Expect(pod.ServiceAccountName).To(Equal(identity.expected))
+			Expect(pod.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+		}
+	})
+
+	It("mounts API credentials only while opted in", func() {
+		agent.Spec.ServiceAccountName = "diagnostics-agent"
+		for _, setting := range []*bool{new(true), new(false), new(true), nil} {
+			agent.Spec.AutomountServiceAccountToken = setting
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+			pod := d.Spec.Template.Spec
+			Expect(pod.ServiceAccountName).To(Equal(agent.Spec.ServiceAccountName))
+			Expect(pod.AutomountServiceAccountToken).To(HaveValue(Equal(setting != nil && *setting)))
+		}
+	})
+
 	It("projects files read-only in order and prunes removed mounts", func() {
 		config := &api.FileSource{Name: "defaults"}
 		secret := &api.FileSource{Name: "overrides"}

@@ -53,7 +53,15 @@ func deploymentForAgent(
 		WithMatchLabels(labels)
 
 	container := agentContainer(agent.Spec.Runtime)
-	podSpec := coreapply.PodSpec().WithAutomountServiceAccountToken(false)
+	// Explicitly reset the identity on removal. Omitting the field can leave
+	// the previous account in place through the deprecated serviceAccount alias.
+	account := agent.Spec.ServiceAccountName
+	if account == "" {
+		account = "default"
+	}
+	podSpec := coreapply.PodSpec().
+		WithServiceAccountName(account).
+		WithAutomountServiceAccountToken(ptr.Deref(agent.Spec.AutomountServiceAccountToken, false))
 	addStorage(podSpec, container, &agent.Spec)
 	addFileMounts(podSpec, container, agent.Spec.Runtime.Files)
 	podSpec.WithContainers(container)
