@@ -185,6 +185,7 @@ credentials are required.
 | `spec.runtime.image` | Yes | — | Nonempty string |
 | `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
 | `spec.runtime.env` | No | — | Kubernetes environment variables, including value references |
+| `spec.runtime.files` | No | — | Read-only ConfigMap and Secret directories, keyed by mount path |
 | `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
 | `spec.runtime.resources.requests` | No | — | Kubernetes resource quantities per replica |
 | `spec.runtime.resources.limits` | No | — | Kubernetes resource quantities per replica |
@@ -247,6 +248,39 @@ Kohort neither creates nor deletes PVCs. Each mount requires a unique absolute
 path and defaults to writable. All replicas reference the same claims, including
 during rolling updates. Choose access modes and an application concurrency model
 that support the expected number of simultaneous mounts.
+
+### Configuration files
+
+Use `spec.runtime.files` to mount existing ConfigMaps and Secrets from the
+Agent's namespace. Each key becomes a file in the specified directory.
+Use `configMapRef` or `secretRef` for a single source, or list multiple
+sources in the order Kubernetes should project them.
+
+```yaml
+spec:
+  runtime:
+    image: research-agent:v1
+    files:
+      - mountPath: /etc/agent/config
+        sources:
+          - configMapRef:
+              name: defaults
+          - configMapRef:
+              name: overrides
+      - mountPath: /run/credentials
+        secretRef:
+          name: agent-credentials
+```
+
+If both ConfigMaps contain `settings.json`, the file comes from `overrides`.
+The last source wins regardless of its type. A Secret mount exposes every
+key in that Secret to the agent container. Use a dedicated Secret and a
+separate directory for credentials to avoid accidental overrides.
+
+All referenced objects must exist for the Pod to mount the directory.
+Kubernetes refreshes projected files asynchronously. Applications can reopen
+the files to read new contents. Kohort does not read the objects or trigger
+a rollout when their data changes.
 
 ## In-cluster access
 
