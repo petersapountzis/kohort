@@ -37,7 +37,9 @@ func setAgentStatus(a *api.Agent, d *appsv1.Deployment, svc *corev1.Service, dep
 	}
 	if deploymentErr != nil {
 		reason := "DeploymentReconcileFailed"
-		if errors.Is(deploymentErr, errEgressBlocked) {
+		if errors.Is(deploymentErr, errProfileUnavailable) {
+			reason = "SecurityProfileUnavailable"
+		} else if errors.Is(deploymentErr, errEgressBlocked) {
 			reason = "EgressBlocked"
 		} else if apierrors.HasStatusCause(deploymentErr, metav1.CauseTypeFieldManagerConflict) {
 			reason = "DeploymentFieldConflict"

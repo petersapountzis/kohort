@@ -15,6 +15,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentsv1alpha1 "github.com/petersapountzis/kohort/api/v1alpha1"
@@ -30,6 +31,7 @@ type AgentReconciler struct {
 	APIReader            client.Reader
 }
 
+// +kubebuilder:rbac:groups=agents.kohort.dev,resources=securityprofiles,verbs=get;list;watch
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents,verbs=get;list;watch
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/status,verbs=get;update
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/finalizers,verbs=update
@@ -64,10 +66,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	var deployment *appsv1.Deployment
 	var deploymentErr error
-	if err := r.reconcileEgress(ctx, &agent); err != nil {
-		deploymentErr = errors.Join(errEgressBlocked, err, r.stopAgent(ctx, &agent))
+	effective, err := r.resolveSecurity(ctx, &agent)
+	if err != nil {
+		deploymentErr = errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, &agent))
+	} else if err := r.reconcileEgress(ctx, effective); err != nil {
+		deploymentErr = errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
 	} else {
-		deployment, deploymentErr = r.reconcileDeployment(ctx, &agent)
+		deployment, deploymentErr = r.reconcileDeployment(ctx, effective)
 	}
 	var service *corev1.Service
 	var serviceErr error
@@ -86,6 +91,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	indexer := mgr.GetFieldIndexer()
+	if err := indexer.IndexField(context.Background(), &agentsv1alpha1.Agent{}, profileIndex, indexProfileReference); err != nil {
+		return err
+	}
 	// Only start a watch when the optional API is served. Keep watching for
 	// cleanup even if the operator has disabled new domain policies.
 	gvk := ciliumv2.SchemeGroupVersion.WithKind(ciliumv2.CNPKindDefinition)
@@ -96,6 +105,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.ciliumAvailable = err == nil
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&agentsv1alpha1.Agent{}).
+		Watches(&agentsv1alpha1.SecurityProfile{}, handler.EnqueueRequestsFromMapFunc(r.agentsForProfile)).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&networkingv1.NetworkPolicy{}).

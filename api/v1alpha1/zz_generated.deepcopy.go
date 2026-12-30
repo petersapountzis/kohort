@@ -153,6 +153,11 @@ func (in *AgentSpec) DeepCopyInto(out *AgentSpec) {
 		*out = new(SecuritySpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.SecurityProfileRef != nil {
+		in, out := &in.SecurityProfileRef, &out.SecurityProfileRef
+		*out = new(SecurityProfileReference)
+		**out = **in
+	}
 	if in.AutomountServiceAccountToken != nil {
 		in, out := &in.AutomountServiceAccountToken, &out.AutomountServiceAccountToken
 		*out = new(bool)

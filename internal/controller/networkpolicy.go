@@ -120,12 +120,16 @@ func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, agent *api
 	return nil
 }
 
-// stopAgent only changes scale. Applying a new template here could start an unprotected rollout.
-func (r *AgentReconciler) stopAgent(ctx context.Context, agent *api.Agent) error {
+func (r *AgentReconciler) stopIfRestricted(ctx context.Context, agent *api.Agent) error {
 	if agent.Spec.Security == nil || agent.Spec.Security.Egress == nil || agent.Spec.Security.Egress.Mode == api.EgressAllowAll {
 		// Failure to remove an old restriction does not warrant stopping an unrestricted workload.
 		return nil
 	}
+	return r.stopAgent(ctx, agent)
+}
+
+// stopAgent only changes scale. Applying a new template here could start an unprotected rollout.
+func (r *AgentReconciler) stopAgent(ctx context.Context, agent *api.Agent) error {
 	d := &appsv1.Deployment{}
 	key := client.ObjectKeyFromObject(agent)
 	if err := r.APIReader.Get(ctx, key, d); err != nil {

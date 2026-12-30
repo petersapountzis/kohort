@@ -18,6 +18,7 @@ rules:
   - agents.kohort.dev
   resources:
   - agents
+  - securityprofiles
   verbs:
   - get
   - list

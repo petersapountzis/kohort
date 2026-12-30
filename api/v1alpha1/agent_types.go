@@ -10,6 +10,7 @@ import (
 // AgentSpec describes the workload requested by the user.
 // +kubebuilder:validation:XValidation:rule="!has(self.persistentMounts) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.persistentMounts.all(m, m.mountPath != '/workspace')",message="disable the scratch workspace before mounting a claim at /workspace"
 // +kubebuilder:validation:XValidation:rule="!has(self.runtime.files) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.runtime.files.all(f, f.mountPath != '/workspace')",message="disable the scratch workspace before mounting files at /workspace"
+// +kubebuilder:validation:XValidation:rule="!has(self.security) || !has(self.securityProfileRef)",message="choose either security or securityProfileRef"
 type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
@@ -17,6 +18,11 @@ type AgentSpec struct {
 	// Security configures agent security inline.
 	// +optional
 	Security *SecuritySpec `json:"security,omitempty"`
+
+	// SecurityProfileRef selects shared security settings in this namespace.
+	// Mutually exclusive with security. An unavailable profile blocks the workload.
+	// +optional
+	SecurityProfileRef *SecurityProfileReference `json:"securityProfileRef,omitempty"`
 
 	// ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
 	// Omit it to use the namespace default.

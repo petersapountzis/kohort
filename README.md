@@ -372,6 +372,47 @@ namespace unless admission policy restricts that choice. Only grant those
 permissions to users trusted to run workloads under those identities.
 This operator does not isolate untrusted code.
 
+### Reusable security profiles
+
+A namespaced `SecurityProfile` stores the same settings as `Agent.spec.security`.
+For example, several Agents can share a read-only root filesystem and deny outbound
+connections with one profile.
+
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: SecurityProfile
+metadata:
+  name: offline
+spec:
+  readOnlyRootFilesystem: true
+  egress:
+    mode: DenyAll
+---
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: offline-echo
+spec:
+  runtime:
+    image: kohort-echo:v2
+  securityProfileRef:
+    name: offline
+```
+
+Choose either `securityProfileRef` or inline `security`. Omitting both retains
+the usual Agent defaults. The reference resolves only in the Agent's namespace.
+Service accounts and API credential settings stay on the Agent.
+
+Editing a profile requeues every Agent referencing it. A missing, deleting or
+unreadable profile blocks startup and requests zero replicas for an existing
+Deployment. Check the Agent's Ready condition for `SecurityProfileUnavailable`.
+Restoring the profile allows reconciliation to resume.
+
+Restrict profile write access to trusted users. Profiles are optional, so a
+cluster that requires specific profiles must also enforce that choice at admission.
+Install the profile CRD and updated manager RBAC before rolling out the controller.
+Wait for the new controller to be active before submitting references.
+
 ### Domain egress
 
 On a Cilium cluster with DNS policy enforcement, the L7 proxy and policy validation

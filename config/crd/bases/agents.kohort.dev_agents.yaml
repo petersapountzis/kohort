@@ -520,6 +520,18 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+              securityProfileRef:
+                description: |-
+                  SecurityProfileRef selects shared security settings in this namespace.
+                  Mutually exclusive with security. An unavailable profile blocks the workload.
+                properties:
+                  name:
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
               serviceAccountName:
                 description: |-
                   ServiceAccountName selects an existing ServiceAccount in the Agent's namespace.
@@ -560,6 +572,8 @@ spec:
               rule: '!has(self.runtime.files) || (has(self.workspace) && has(self.workspace.enabled)
                 && !self.workspace.enabled) || self.runtime.files.all(f, f.mountPath
                 != ''/workspace'')'
+            - message: choose either security or securityProfileRef
+              rule: '!has(self.security) || !has(self.securityProfileRef)'
           status:
             description: status defines the observed state of Agent
             properties:
