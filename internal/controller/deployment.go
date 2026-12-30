@@ -55,6 +55,7 @@ func deploymentForAgent(
 	container := agentContainer(agent.Spec.Runtime)
 	podSpec := coreapply.PodSpec().WithAutomountServiceAccountToken(false)
 	addStorage(podSpec, container, &agent.Spec)
+	addFileMounts(podSpec, container, agent.Spec.Runtime.Files)
 	podSpec.WithContainers(container)
 
 	template := coreapply.PodTemplateSpec().
@@ -97,6 +98,37 @@ func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.C
 			WithMountPath(mount.MountPath).
 			WithReadOnly(mount.ReadOnly)
 		container.WithVolumeMounts(attachment)
+	}
+}
+
+func addFileMounts(
+	pod *coreapply.PodSpecApplyConfiguration,
+	container *coreapply.ContainerApplyConfiguration,
+	files []agentsv1alpha1.FileMount,
+) {
+	for _, file := range files {
+		sources := file.Sources
+		if len(sources) == 0 {
+			sources = []agentsv1alpha1.FileProjection{{ConfigMapRef: file.ConfigMapRef, SecretRef: file.SecretRef}}
+		}
+
+		// Preserve declaration order because later sources win filename collisions.
+		projected := coreapply.ProjectedVolumeSource()
+		for _, source := range sources {
+			projection := coreapply.VolumeProjection()
+			if ref := source.ConfigMapRef; ref != nil {
+				projection.WithConfigMap(coreapply.ConfigMapProjection().WithName(ref.Name))
+			} else if ref := source.SecretRef; ref != nil {
+				projection.WithSecret(coreapply.SecretProjection().WithName(ref.Name))
+			}
+			projected.WithSources(projection)
+		}
+
+		digest := sha256.Sum256([]byte(file.MountPath))
+		name := fmt.Sprintf("files-%x", digest[:12])
+		pod.WithVolumes(coreapply.Volume().WithName(name).WithProjected(projected))
+		mount := coreapply.VolumeMount().WithName(name).WithMountPath(file.MountPath).WithReadOnly(true)
+		container.WithVolumeMounts(mount)
 	}
 }
 
@@ -247,6 +279,18 @@ func (r *AgentReconciler) finishDeploymentCreation(ctx context.Context, d *appsv
 }
 
 func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) (*appsv1.Deployment, error) {
+	// Each list has unique paths in the CRD. Check across lists before sending SSA.
+	if len(agent.Spec.Runtime.Files) > 0 && len(agent.Spec.PersistentMounts) > 0 {
+		paths := sets.New[string]()
+		for _, m := range agent.Spec.PersistentMounts {
+			paths.Insert(m.MountPath)
+		}
+		for _, f := range agent.Spec.Runtime.Files {
+			if paths.Has(f.MountPath) {
+				return nil, fmt.Errorf("mount path %q is used by both runtime.files and persistentMounts", f.MountPath)
+			}
+		}
+	}
 	key := client.ObjectKeyFromObject(agent)
 	existing := &appsv1.Deployment{}
 	desired := deploymentForAgent(agent)

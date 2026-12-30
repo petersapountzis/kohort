@@ -50,6 +50,49 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("projects files read-only in order and prunes removed mounts", func() {
+		config := &api.FileSource{Name: "defaults"}
+		secret := &api.FileSource{Name: "overrides"}
+		dir := "/etc/demo"
+		agent.Spec.Runtime.Files = []api.FileMount{{MountPath: dir, ConfigMapRef: config}}
+		d, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		pod := d.Spec.Template.Spec
+		Expect(pod.Volumes).To(HaveLen(2))
+		name := pod.Volumes[1].Name
+		Expect(pod.Containers[0].VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: name, MountPath: dir, ReadOnly: true}))
+		Expect(pod.Volumes[1].Projected.Sources).To(HaveLen(1))
+		Expect(pod.Volumes[1].Projected.Sources[0].ConfigMap.Name).To(Equal(config.Name))
+
+		agent.Spec.Runtime.Files[0] = api.FileMount{MountPath: dir, Sources: []api.FileProjection{{ConfigMapRef: config}, {SecretRef: secret}}}
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		v := d.Spec.Template.Spec.Volumes[1]
+		Expect(v.Name).To(Equal(name))
+		Expect(v.Projected.Sources).To(HaveLen(2))
+		Expect(v.Projected.Sources[0].ConfigMap.Name).To(Equal(config.Name))
+		Expect(v.Projected.Sources[1].Secret.Name).To(Equal(secret.Name))
+		agent.Spec.Runtime.Files[0].Sources = []api.FileProjection{{SecretRef: secret}, {ConfigMapRef: config}}
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Volumes[1].Projected.Sources[0].Secret.Name).To(Equal(secret.Name))
+		again, err := r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
+
+		agent.Spec.PersistentMounts = []api.PersistentMount{{ClaimName: "conflicting", MountPath: dir}}
+		_, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).To(MatchError(ContainSubstring("both runtime.files and persistentMounts")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, again)).To(Succeed())
+		Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
+		agent.Spec.PersistentMounts = nil
+		agent.Spec.Runtime.Files = nil
+		d, err = r.reconcileDeployment(ctx, agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.Spec.Template.Spec.Volumes).To(HaveLen(1))
+		Expect(d.Spec.Template.Spec.Containers[0].VolumeMounts).To(HaveLen(1))
+	})
+
 	It("reconciles independent scratch and persistent mounts without claiming external storage", func() {
 		reconcileStorage := func() *appsv1.Deployment {
 			GinkgoHelper()
