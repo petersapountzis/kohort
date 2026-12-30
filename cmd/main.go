@@ -5,6 +5,8 @@ import (
 	"flag"
 	"os"
 
+	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
+
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -31,6 +33,7 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(ciliumv2.AddToScheme(scheme))
 
 	utilruntime.Must(agentsv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
@@ -44,6 +47,9 @@ func main() {
 	var webhookPort int
 	var enableLeaderElection bool
 	var networkPolicyEnabled bool
+	var ciliumEnabled bool
+	flag.BoolVar(&ciliumEnabled, "cilium-enabled", false,
+		"Enable domain egress on clusters enforcing Cilium DNS policies. Requires --network-policy-enabled.")
 	flag.BoolVar(&networkPolicyEnabled, "network-policy-enabled", false,
 		"Enable restricted Agents only on clusters that enforce Kubernetes NetworkPolicy.")
 	var probeAddr string
@@ -174,6 +180,7 @@ func main() {
 		Scheme:               mgr.GetScheme(),
 		APIReader:            mgr.GetAPIReader(),
 		NetworkPolicyEnabled: networkPolicyEnabled,
+		CiliumEnabled:        ciliumEnabled,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "agent")
 		os.Exit(1)

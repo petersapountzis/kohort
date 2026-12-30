@@ -3,12 +3,15 @@ package controller
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -48,9 +51,15 @@ var _ = BeforeSuite(func() {
 
 	// +kubebuilder:scaffold:scheme
 
+	Expect(ciliumv2.AddToScheme(scheme.Scheme)).To(Succeed())
+	// Exercise the exact CRD shipped by the pinned module without installing it in user clusters.
+	module, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/cilium/cilium").Output()
+	Expect(err).NotTo(HaveOccurred())
+	cnp := filepath.Join(strings.TrimSpace(string(module)), "pkg/k8s/apis/cilium.io/client/crds/v2/ciliumnetworkpolicies.yaml")
+
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases"), cnp},
 		ErrorIfCRDPathMissing: true,
 	}
 

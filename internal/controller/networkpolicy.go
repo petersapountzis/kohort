@@ -38,7 +38,7 @@ func networkPolicyForAgent(agent *api.Agent) (*networkingv1.NetworkPolicySpec, e
 	case api.EgressAllowList:
 		for _, rule := range egress.Allow {
 			if rule.Domain != "" {
-				return nil, errors.New("domain rules require Cilium support")
+				continue
 			}
 			peer := networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: rule.CIDR}}
 			port := networkingv1.NetworkPolicyPort{
@@ -55,6 +55,21 @@ func networkPolicyForAgent(agent *api.Agent) (*networkingv1.NetworkPolicySpec, e
 	default:
 		return nil, fmt.Errorf("unsupported egress mode %q", egress.Mode)
 	}
+}
+
+func (r *AgentReconciler) reconcileEgress(ctx context.Context, agent *api.Agent) error {
+	domains := ciliumPolicyForAgent(agent)
+	if domains != nil && (!r.CiliumEnabled || !r.ciliumAvailable) {
+		return errors.New("domain rules require --cilium-enabled and the CiliumNetworkPolicy API")
+	}
+	// Install the native isolation policy first, even for a domain-only list.
+	if err := r.reconcileNetworkPolicy(ctx, agent); err != nil {
+		return err
+	}
+	if !r.ciliumAvailable {
+		return nil
+	}
+	return r.reconcileCiliumPolicy(ctx, agent, domains)
 }
 
 func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, agent *api.Agent) error {

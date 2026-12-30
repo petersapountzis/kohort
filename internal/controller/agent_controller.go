@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 
+	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -23,6 +25,8 @@ type AgentReconciler struct {
 	client.Client
 	Scheme               *runtime.Scheme
 	NetworkPolicyEnabled bool
+	CiliumEnabled        bool
+	ciliumAvailable      bool
 	APIReader            client.Reader
 }
 
@@ -35,6 +39,8 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
 
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete
+
+// +kubebuilder:rbac:groups=cilium.io,resources=ciliumnetworkpolicies,verbs=get;list;watch;create;delete
 
 // Reconcile maintains the workload and network endpoint for an active Agent.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -58,7 +64,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	var deployment *appsv1.Deployment
 	var deploymentErr error
-	if err := r.reconcileNetworkPolicy(ctx, &agent); err != nil {
+	if err := r.reconcileEgress(ctx, &agent); err != nil {
 		deploymentErr = errors.Join(errEgressBlocked, err, r.stopAgent(ctx, &agent))
 	} else {
 		deployment, deploymentErr = r.reconcileDeployment(ctx, &agent)
@@ -80,11 +86,22 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	// Only start a watch when the optional API is served. Keep watching for
+	// cleanup even if the operator has disabled new domain policies.
+	gvk := ciliumv2.SchemeGroupVersion.WithKind(ciliumv2.CNPKindDefinition)
+	_, err := mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil && !meta.IsNoMatchError(err) {
+		return err
+	}
+	r.ciliumAvailable = err == nil
+	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&agentsv1alpha1.Agent{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&networkingv1.NetworkPolicy{}).
-		Named("agent").
-		Complete(r)
+		Named("agent")
+	if r.ciliumAvailable {
+		builder.Owns(&ciliumv2.CiliumNetworkPolicy{})
+	}
+	return builder.Complete(r)
 }

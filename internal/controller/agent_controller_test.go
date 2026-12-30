@@ -1,6 +1,7 @@
 package controller
 
 import (
+	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
@@ -103,6 +104,107 @@ var _ = Describe("Agent controller", func() {
 		}
 		Expect(reconcileWith(nil)).To(Succeed())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, policy))).To(BeTrue())
+	})
+
+	It("requires fresh Cilium validation for each domain policy and removes obsolete permissions", func() {
+		key := req.NamespacedName
+		r.NetworkPolicyEnabled = true
+		r.CiliumEnabled = true
+		cnp := &ciliumv2.CiliumNetworkPolicy{}
+		native := &networkingv1.NetworkPolicy{}
+		deployment := &appsv1.Deployment{}
+		DeferCleanup(func() {
+			for _, obj := range []client.Object{cnp, native} {
+				if k8sClient.Get(ctx, key, obj) == nil {
+					Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
+				}
+			}
+		})
+		run := func() error {
+			GinkgoHelper()
+			_, err := r.Reconcile(ctx, req)
+			return err
+		}
+		change := func(rules ...api.EgressRule) {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+			agent.Spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{Mode: api.EgressAllowList, Allow: rules}}
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		}
+		validate := func(status corev1.ConditionStatus) {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, key, cnp)).To(Succeed())
+			cnp.Status.Conditions = []ciliumv2.NetworkPolicyCondition{{Type: ciliumv2.PolicyConditionValid, Status: status}}
+			Expect(k8sClient.Status().Update(ctx, cnp)).To(Succeed())
+		}
+
+		domain := api.EgressRule{Domain: "tools.example.org", Port: 443}
+		change(domain)
+		Expect(run()).To(MatchError(errEgressBlocked))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, cnp))).To(BeTrue())
+		r.ciliumAvailable = true
+		Expect(run()).To(MatchError(errCiliumPending))
+		Expect(k8sClient.Get(ctx, key, native)).To(Succeed())
+		Expect(native.Spec.Egress).To(BeEmpty())
+		Expect(k8sClient.Get(ctx, key, cnp)).To(Succeed())
+		Expect(metav1.IsControlledBy(cnp, agent)).To(BeTrue())
+		uid := cnp.UID
+		Expect(run()).To(MatchError(errCiliumPending))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, deployment))).To(BeTrue())
+		validate(corev1.ConditionTrue)
+		Expect(run()).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, deployment)).To(Succeed())
+		Expect(deployment.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		version := cnp.ResourceVersion
+		Expect(run()).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, cnp)).To(Succeed())
+		Expect(cnp.ResourceVersion).To(Equal(version))
+
+		validate(corev1.ConditionFalse)
+		Expect(run()).To(MatchError(errEgressBlocked))
+		Expect(k8sClient.Get(ctx, key, deployment)).To(Succeed())
+		Expect(deployment.Spec.Replicas).To(HaveValue(BeZero()))
+		validate(corev1.ConditionTrue)
+		Expect(run()).To(Succeed())
+
+		cidr := api.EgressRule{CIDR: "203.0.113.0/24", Port: 8443}
+		domain.Port = 9443
+		change(domain, cidr)
+		Expect(run()).To(MatchError(errCiliumPending))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, cnp))).To(BeTrue())
+		Expect(run()).To(MatchError(errCiliumPending))
+		Expect(k8sClient.Get(ctx, key, cnp)).To(Succeed())
+		Expect(cnp.UID).NotTo(Equal(uid))
+		Expect(cnp.Status.Conditions).To(BeEmpty())
+		Expect(cnp.Spec.Egress[0].ToPorts[0].Ports[0].Port).To(Equal("9443"))
+		Expect(k8sClient.Get(ctx, key, native)).To(Succeed())
+		Expect(native.Spec.Egress).To(HaveLen(1))
+		Expect(native.Spec.Egress[0].To[0].IPBlock.CIDR).To(Equal(cidr.CIDR))
+		validate(corev1.ConditionTrue)
+		Expect(run()).To(Succeed())
+
+		r.CiliumEnabled = false
+		change(cidr)
+		Expect(run()).To(MatchError(errCiliumPending))
+		Expect(run()).To(Succeed())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, cnp))).To(BeTrue())
+	})
+
+	It("never adopts or deletes a foreign Cilium policy", func() {
+		r.CiliumEnabled = true
+		r.ciliumAvailable = true
+		r.NetworkPolicyEnabled = true
+		agent.Spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{
+			Mode: api.EgressAllowList, Allow: []api.EgressRule{{Domain: "foreign.example.org", Port: 443}},
+		}}
+		foreign := ciliumPolicyForAgent(agent)
+		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, foreign)).To(Succeed()) })
+		version := foreign.ResourceVersion
+		Expect(r.reconcileCiliumPolicy(ctx, agent, ciliumPolicyForAgent(agent))).To(HaveOccurred())
+		Expect(r.reconcileCiliumPolicy(ctx, agent, nil)).To(Succeed())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, foreign)).To(Succeed())
+		Expect(foreign.ResourceVersion).To(Equal(version))
 	})
 
 	It("leaves a foreign policy untouched and blocks the restricted Deployment", func() {
