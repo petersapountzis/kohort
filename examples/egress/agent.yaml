@@ -1,0 +1,9 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: restricted-echo
+spec:
+  runtime:
+    image: kohort-echo:v2
+  securityProfileRef:
+    name: restricted-internet

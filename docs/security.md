@@ -1,0 +1,141 @@
+# Security and networking
+
+Use trusted workload images. Kohort runs long-lived Kubernetes Pods. A profile
+can limit what those Pods do, but it does not provide a sandbox for untrusted code.
+
+## Container defaults
+
+Kohort sets `runAsNonRoot: true` and `RuntimeDefault` seccomp on the Pod.
+The agent container drops all Linux capabilities, disallows privilege escalation
+and uses a read-only root filesystem by default. Choose an image with a numeric
+non-root user or set `runAsUser`. Use `/workspace` for scratch files.
+See the [API reference](api.md#storage) for persistent and projected mounts.
+
+## Kubernetes API access
+
+Set `spec.serviceAccountName` to run the workload under an existing ServiceAccount
+in the Agent's namespace. If omitted or cleared, Kohort selects the
+namespace's `default` account. A missing account prevents Pod creation.
+Kohort does not create ServiceAccounts or RBAC bindings.
+
+Automatic token mounting is disabled by default. For a workload that calls the
+Kubernetes API, select a least-privileged account and opt in explicitly.
+
+```yaml
+spec:
+  serviceAccountName: diagnostics-agent
+  automountServiceAccountToken: true
+  runtime:
+    image: diagnostics-agent:v1
+```
+
+Kohort sets the flag on the Pod template, overriding the ServiceAccount's
+automount setting. Clearing the flag restores `false`. Kubernetes handles
+token projection and rotation. The account's existing permissions still apply.
+
+Users who can create or edit Agents can select any ServiceAccount in the
+namespace unless admission policy restricts that choice. Only grant those
+permissions to users trusted to run workloads under those identities.
+
+## Reusable security profiles
+
+A namespaced `SecurityProfile` stores the same settings as `Agent.spec.security`.
+For example, several Agents can share a read-only root filesystem and deny outbound
+connections with one profile.
+
+```yaml
+apiVersion: agents.kohort.dev/v1alpha1
+kind: SecurityProfile
+metadata:
+  name: offline
+spec:
+  readOnlyRootFilesystem: true
+  egress:
+    mode: DenyAll
+---
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: offline-echo
+spec:
+  runtime:
+    image: kohort-echo:v2
+  securityProfileRef:
+    name: offline
+```
+
+Choose either `securityProfileRef` or inline `security`. Omitting both retains
+the usual Agent defaults. The reference resolves only in the Agent's namespace.
+Service accounts and API credential settings stay on the Agent.
+
+Editing a profile requeues every Agent referencing it. A missing, deleting or
+unreadable profile blocks startup and requests zero replicas for an existing
+Deployment. Check the Agent's Ready condition for `SecurityProfileUnavailable`.
+Restoring the profile allows reconciliation to resume.
+
+Restrict profile write access to trusted users. Profiles are optional, so a
+cluster that requires specific profiles must also enforce that choice at admission.
+Install the profile CRD and updated manager RBAC before rolling out the controller.
+Wait for the new controller to be active before submitting references.
+
+## Egress enforcement
+
+| Agent configuration | Resources managed by Kohort | Manager flags |
+| --- | --- | --- |
+| Omitted or `AllowAll` | No Kohort egress policy | None |
+| `DenyAll` | An egress NetworkPolicy with no allowed destinations, including DNS | `--network-policy-enabled` |
+| `AllowList` with CIDRs | NetworkPolicy with one TCP port per destination | `--network-policy-enabled` |
+| `AllowList` with domains or mixed rules | NetworkPolicy for isolation and CIDRs, plus CiliumNetworkPolicy for DNS and domains | `--network-policy-enabled --cilium-enabled` |
+
+Both flags default to false. Enable them only after verifying support in the
+cluster. The flags do not install a network plugin. These rules cover outbound
+traffic from the entire Pod. They do not restrict inbound connections.
+
+[Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+are additive. Another policy selecting the same Pod can grant additional access.
+`AllowAll` leaves existing cluster policies in effect. Review overlapping rules
+and test traffic on your cluster.
+
+Kohort reconciles egress before the Deployment. For restricted Agents, missing
+support or policy reconciliation errors block startup and request zero replicas
+for an existing Deployment. Check the Ready condition for `EgressBlocked`.
+Scale-down takes time. The controller can verify policy objects, but it cannot
+prove that the network plugin has applied them.
+
+## Domain egress
+
+On a Cilium cluster with DNS policy enforcement, the L7 proxy and policy validation
+enabled, start the manager with `--network-policy-enabled --cilium-enabled`.
+Kohort checks for the Cilium API at startup. The DNS rule assumes cluster DNS
+Pods labeled `k8s-app: kube-dns` in `kube-system`.
+
+```yaml
+spec:
+  security:
+    egress:
+      mode: AllowList
+      allow:
+        - domain: api.example.com
+          port: 443
+        - domain: legacy.example.com
+          port: 8080
+          tls: false
+```
+
+By default, each domain rule requires a TLS handshake with the matching server
+name (SNI) on any TCP port. This also applies to existing rules when the controller
+upgrades. Set `tls: false` for plaintext TCP or clients that omit SNI. This removes
+the handshake check and retains DNS-based address and port filtering. CIDR rules
+do not accept `tls`. SNI is supplied by the client. Applications still need to
+verify certificates, and this policy does not inspect encrypted HTTP headers.
+
+Kohort watches Cilium policies when the API is present at manager startup.
+Restart the manager after adding the Cilium CRD. Kohort waits for Cilium to
+report `Valid=True`. A domain policy change replaces the policy and can
+interrupt the workload while the replacement is validated.
+
+[Cilium DNS rules](https://docs.cilium.io/en/stable/security/dns/) allow lookups
+for the listed names. Different domains can share an IP address, so Kohort also
+sets [TLS server names](https://docs.cilium.io/en/stable/security/policy/layer4/#limit-tls-server-name-indication-sni)
+on each domain rule unless explicitly disabled.
+Try the [domain egress example](../examples/README.md#domain-egress).
