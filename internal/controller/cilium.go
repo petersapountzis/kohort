@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -68,9 +69,13 @@ func podSelector(match map[string]string) policy.EndpointSelector {
 
 func domainRule(rule api.EgressRule) policy.EgressRule {
 	port := policy.PortProtocol{Protocol: policy.ProtoTCP, Port: strconv.Itoa(int(rule.Port))}
+	transport := policy.PortRule{Ports: []policy.PortProtocol{port}}
+	if ptr.Deref(rule.TLS, true) {
+		transport.ServerNames = []policy.ServerName{policy.ServerName(rule.Domain)}
+	}
 	return policy.EgressRule{
 		ToFQDNs: policy.FQDNSelectorSlice{{MatchName: rule.Domain}},
-		ToPorts: policy.PortRules{{Ports: []policy.PortProtocol{port}}},
+		ToPorts: policy.PortRules{transport},
 	}
 }
 

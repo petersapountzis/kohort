@@ -97,12 +97,18 @@ type EgressSpec struct {
 
 // EgressRule pairs one destination with one TCP port.
 // +kubebuilder:validation:XValidation:rule="has(self.domain) != has(self.cidr)",message="specify exactly one of domain or cidr"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || has(self.domain)",message="tls is only supported for domain rules"
 type EgressRule struct {
 	// Domain is an exact lowercase DNS name. Wildcards are unsupported.
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*[.][a-z]([-a-z0-9]{0,61}[a-z0-9])?$`
 	// +optional
 	Domain string `json:"domain,omitempty"`
+
+	// TLS requires a TLS handshake with SNI matching Domain. Defaults to true
+	// for domain rules on every port. Set false to allow TCP without an SNI check.
+	// +optional
+	TLS *bool `json:"tls,omitempty"`
 
 	// CIDR is an IPv4 or IPv6 network.
 	// +kubebuilder:validation:MaxLength=49

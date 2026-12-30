@@ -72,6 +72,13 @@ var _ = Describe("Agent API", func() {
 			Expect(a.Spec.Security.Egress).To(Equal(&spec))
 		}
 
+		for _, tls := range []bool{true, false} {
+			a.Spec.Security.Egress.Allow[0].TLS = &tls
+			Expect(k8sClient.Update(ctx, a)).To(Succeed())
+			Expect(a.Spec.Security.Egress.Allow[0].TLS).To(HaveValue(Equal(tls)))
+			Expect(a.Spec.Security.Egress.Allow[1].TLS).To(BeNil())
+		}
+
 		reject := func(mode api.EgressMode, rules ...api.EgressRule) {
 			GinkgoHelper()
 			a.Spec.Security.Egress = &api.EgressSpec{Mode: mode, Allow: rules}
@@ -82,6 +89,8 @@ var _ = Describe("Agent API", func() {
 		reject(api.EgressDenyAll, network)
 		reject(api.EgressAllowList)
 		for _, rule := range []api.EgressRule{
+			{CIDR: network.CIDR, Port: 443, TLS: new(true)},
+			{CIDR: network.CIDR, Port: 443, TLS: new(false)},
 			{Port: 443}, {Domain: domain.Domain, CIDR: network.CIDR, Port: 443},
 			{Domain: "*.example.com", Port: 443}, {Domain: "192.0.2.1", Port: 443},
 			{CIDR: "192.0.2.0/33", Port: 443}, {Domain: domain.Domain}, {CIDR: network.CIDR, Port: 65536},

@@ -22,8 +22,8 @@ func TestCiliumDomainRules(t *testing.T) {
 	g.Expect(ciliumPolicyForAgent(agent)).To(BeNil())
 	egress.Allow = append(egress.Allow,
 		api.EgressRule{Domain: "api.example.org", Port: 443},
-		api.EgressRule{Domain: "other.example.org", Port: 8443},
-		api.EgressRule{Domain: "api.example.org", Port: 9443},
+		api.EgressRule{Domain: "other.example.org", Port: 8443, TLS: new(false)},
+		api.EgressRule{Domain: "api.example.org", Port: 9443, TLS: new(true)},
 	)
 	policy := ciliumPolicyForAgent(agent)
 	g.Expect(policy).NotTo(BeNil())
@@ -35,9 +35,9 @@ func TestCiliumDomainRules(t *testing.T) {
 	  "spec":{
 	    "endpointSelector":{"matchLabels":{"k8s:agents.kohort.dev/name":"researcher"}},
 	    "egress":[
-	      {"toFQDNs":[{"matchName":"api.example.org"}],"toPorts":[{"ports":[{"protocol":"TCP","port":"443"}]}]},
+	      {"toFQDNs":[{"matchName":"api.example.org"}],"toPorts":[{"ports":[{"protocol":"TCP","port":"443"}],"serverNames":["api.example.org"]}]},
 	      {"toFQDNs":[{"matchName":"other.example.org"}],"toPorts":[{"ports":[{"protocol":"TCP","port":"8443"}]}]},
-	      {"toFQDNs":[{"matchName":"api.example.org"}],"toPorts":[{"ports":[{"protocol":"TCP","port":"9443"}]}]},
+	      {"toFQDNs":[{"matchName":"api.example.org"}],"toPorts":[{"ports":[{"protocol":"TCP","port":"9443"}],"serverNames":["api.example.org"]}]},
 	      {"toEndpoints":[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s:k8s-app":"kube-dns"}}],
 	       "toPorts":[{"ports":[{"protocol":"UDP","port":"53"},{"protocol":"TCP","port":"53"}],
 	         "rules":{"dns":[{"matchName":"api.example.org"},{"matchName":"other.example.org"}]}}]}

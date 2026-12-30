@@ -372,6 +372,33 @@ namespace unless admission policy restricts that choice. Only grant those
 permissions to users trusted to run workloads under those identities.
 This operator does not isolate untrusted code.
 
+### Domain egress
+
+On a Cilium cluster with DNS policy enforcement, the L7 proxy and policy validation
+enabled, start the manager with `--network-policy-enabled --cilium-enabled`.
+Kohort checks for the Cilium API at startup. The DNS rule assumes cluster DNS
+Pods labeled `k8s-app: kube-dns` in `kube-system`.
+
+```yaml
+spec:
+  security:
+    egress:
+      mode: AllowList
+      allow:
+        - domain: api.example.com
+          port: 443
+        - domain: legacy.example.com
+          port: 8080
+          tls: false
+```
+
+By default, each domain rule requires a TLS handshake with the matching server
+name (SNI) on any TCP port. This also applies to existing rules when the controller
+upgrades. Set `tls: false` for plaintext TCP or clients that omit SNI. This removes
+the handshake check and retains DNS-based address and port filtering. CIDR rules
+do not accept `tls`. SNI is supplied by the client. Applications still need to
+verify certificates, and this policy does not inspect encrypted HTTP headers.
+
 ## Development
 
 | Command | Purpose |

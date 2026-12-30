@@ -474,12 +474,19 @@ spec:
                               maximum: 65535
                               minimum: 1
                               type: integer
+                            tls:
+                              description: |-
+                                TLS requires a TLS handshake with SNI matching Domain. Defaults to true
+                                for domain rules on every port. Set false to allow TCP without an SNI check.
+                              type: boolean
                           required:
                           - port
                           type: object
                           x-kubernetes-validations:
                           - message: specify exactly one of domain or cidr
                             rule: has(self.domain) != has(self.cidr)
+                          - message: tls is only supported for domain rules
+                            rule: '!has(self.tls) || has(self.domain)'
                         maxItems: 256
                         minItems: 1
                         type: array
