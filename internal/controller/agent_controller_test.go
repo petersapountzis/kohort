@@ -50,6 +50,33 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("keeps the security baseline while applying and clearing container overrides", func() {
+		override := &api.SecuritySpec{RunAsUser: new(int64(1000)), ReadOnlyRootFilesystem: new(false)}
+		for _, setting := range []*api.SecuritySpec{nil, override, nil} {
+			agent.Spec.Security = setting
+			d, err := r.reconcileDeployment(ctx, agent)
+			Expect(err).NotTo(HaveOccurred())
+			pod := d.Spec.Template.Spec
+			Expect(pod.SecurityContext.RunAsNonRoot).To(HaveValue(BeTrue()))
+			Expect(pod.SecurityContext.SeccompProfile.Type).To(Equal(corev1.SeccompProfileTypeRuntimeDefault))
+
+			security := pod.Containers[0].SecurityContext
+			Expect(security.AllowPrivilegeEscalation).To(HaveValue(BeFalse()))
+			Expect(security.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")))
+			if setting == nil {
+				Expect(security.RunAsUser).To(BeNil())
+				Expect(security.ReadOnlyRootFilesystem).To(HaveValue(BeTrue()))
+			} else {
+				Expect(security.RunAsUser).To(HaveValue(Equal(int64(1000))))
+				Expect(security.ReadOnlyRootFilesystem).To(HaveValue(BeFalse()))
+			}
+
+			again, err := r.reconcileDeployment(ctx, agent)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
+		}
+	})
+
 	It("selects and clears workload identities without enabling automatic API credentials", func() {
 		const defaultAccount = "default"
 		for _, identity := range []struct{ requested, expected string }{

@@ -53,6 +53,13 @@ func deploymentForAgent(
 		WithMatchLabels(labels)
 
 	container := agentContainer(agent.Spec.Runtime)
+	container.WithSecurityContext(agentSecurityContext(agent.Spec.Security))
+
+	seccomp := coreapply.SeccompProfile().WithType(corev1.SeccompProfileTypeRuntimeDefault)
+	podSecurity := coreapply.PodSecurityContext().
+		WithRunAsNonRoot(true).
+		WithSeccompProfile(seccomp)
+
 	// Explicitly reset the identity on removal. Omitting the field can leave
 	// the previous account in place through the deprecated serviceAccount alias.
 	account := agent.Spec.ServiceAccountName
@@ -60,6 +67,7 @@ func deploymentForAgent(
 		account = "default"
 	}
 	podSpec := coreapply.PodSpec().
+		WithSecurityContext(podSecurity).
 		WithServiceAccountName(account).
 		WithAutomountServiceAccountToken(ptr.Deref(agent.Spec.AutomountServiceAccountToken, false))
 	addStorage(podSpec, container, &agent.Spec)
@@ -79,6 +87,22 @@ func deploymentForAgent(
 		WithLabels(labels).
 		WithOwnerReferences(owner).
 		WithSpec(deploymentSpec)
+}
+
+func agentSecurityContext(spec *agentsv1alpha1.SecuritySpec) *coreapply.SecurityContextApplyConfiguration {
+	if spec == nil {
+		spec = &agentsv1alpha1.SecuritySpec{}
+	}
+
+	capabilities := coreapply.Capabilities().WithDrop("ALL")
+	security := coreapply.SecurityContext().
+		WithCapabilities(capabilities).
+		WithAllowPrivilegeEscalation(false).
+		WithReadOnlyRootFilesystem(ptr.Deref(spec.ReadOnlyRootFilesystem, true))
+	if spec.RunAsUser != nil {
+		security.WithRunAsUser(*spec.RunAsUser)
+	}
+	return security
 }
 
 func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.ContainerApplyConfiguration, spec *agentsv1alpha1.AgentSpec) {
