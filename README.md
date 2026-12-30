@@ -1,8 +1,10 @@
 # Kohort
 
-Kohort is a Kubernetes operator for running AI agents as long-lived HTTP services.
-Bring a container image with your agent runtime. Kohort manages its Deployment,
-stable in-cluster endpoint, workspace and network policies.
+Deploy a kohort of agents to your Kubernetes cluster and manage their security
+policies in one place. Bring your own container images. Kohort runs each agent
+as a long-lived HTTP service with a stable in-cluster endpoint and a workspace
+per Pod. Use a shared security profile to control how your agents run and
+which destinations they can reach.
 
 [Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
 
