@@ -442,8 +442,63 @@ spec:
                 - image
                 type: object
               security:
-                description: Security configures the agent container inline.
+                description: Security configures agent security inline.
                 properties:
+                  egress:
+                    description: |-
+                      Egress requests outbound restrictions for the entire Pod.
+                      Omit it to leave egress to existing cluster policies.
+                    properties:
+                      allow:
+                        description: Allow lists permitted TCP destinations.
+                        items:
+                          description: EgressRule pairs one destination with one TCP
+                            port.
+                          properties:
+                            cidr:
+                              description: CIDR is an IPv4 or IPv6 network.
+                              maxLength: 49
+                              type: string
+                              x-kubernetes-validations:
+                              - message: expected a valid network prefix
+                                rule: isCIDR(self)
+                            domain:
+                              description: Domain is an exact lowercase DNS name.
+                                Wildcards are unsupported.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*[.][a-z]([-a-z0-9]{0,61}[a-z0-9])?$
+                              type: string
+                            port:
+                              description: Port is the destination TCP port.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                          required:
+                          - port
+                          type: object
+                          x-kubernetes-validations:
+                          - message: specify exactly one of domain or cidr
+                            rule: has(self.domain) != has(self.cidr)
+                        maxItems: 256
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      mode:
+                        description: EgressMode selects how Kohort manages outbound
+                          connections.
+                        enum:
+                        - AllowAll
+                        - DenyAll
+                        - AllowList
+                        type: string
+                    required:
+                    - mode
+                    type: object
+                    x-kubernetes-validations:
+                    - message: allow is required only for AllowList and must otherwise
+                        be omitted
+                      rule: (self.mode == 'AllowList') == has(self.allow)
                   readOnlyRootFilesystem:
                     default: true
                     description: |-

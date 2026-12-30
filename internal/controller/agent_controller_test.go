@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -39,7 +40,7 @@ var _ = Describe("Agent controller", func() {
 		}
 		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
 		req = reconcile.Request{NamespacedName: client.ObjectKeyFromObject(agent)}
-		r = &AgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		r = &AgentReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: k8sClient.Scheme()}
 		DeferCleanup(func() {
 			// envtest runs without the Kubernetes garbage collector.
 			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
@@ -48,6 +49,84 @@ var _ = Describe("Agent controller", func() {
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, d))).To(Succeed())
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, agent))).To(Succeed())
 		})
+	})
+
+	It("blocks startup, scales down on unsupported egress and recovers when policy is restored", func() {
+		key := req.NamespacedName
+		policy := &networkingv1.NetworkPolicy{}
+		d := &appsv1.Deployment{}
+		reconcileWith := func(egress *api.EgressSpec) error {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+			agent.Spec.Security = &api.SecuritySpec{Egress: egress}
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			return err
+		}
+		deny := &api.EgressSpec{Mode: api.EgressDenyAll}
+		Expect(reconcileWith(deny)).To(MatchError(errEgressBlocked))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, d))).To(BeTrue())
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, api.ConditionReady).Reason).To(Equal("EgressBlocked"))
+
+		r.NetworkPolicyEnabled = true
+		Expect(reconcileWith(deny)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, policy)).To(Succeed())
+		Expect(metav1.IsControlledBy(policy, agent)).To(BeTrue())
+		Expect(policy.Spec.PodSelector.MatchLabels).To(Equal(agentSelector(agent)))
+		Expect(policy.Spec.PolicyTypes).To(ConsistOf(networkingv1.PolicyTypeEgress))
+		Expect(policy.Spec.Egress).To(BeEmpty())
+		Expect(k8sClient.Get(ctx, key, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+
+		allow := &api.EgressSpec{Mode: api.EgressAllowList, Allow: []api.EgressRule{
+			{CIDR: "192.0.2.0/24", Port: 443}, {Domain: "example.org", Port: 8443},
+		}}
+		Expect(reconcileWith(allow)).To(MatchError(errEgressBlocked))
+		Expect(k8sClient.Get(ctx, key, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(BeZero()))
+		Expect(k8sClient.Get(ctx, key, policy)).To(Succeed())
+		Expect(policy.Spec.Egress).To(BeEmpty())
+
+		allow.Allow[1] = api.EgressRule{CIDR: "198.51.100.0/24", Port: 8443}
+		Expect(reconcileWith(allow)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		Expect(k8sClient.Get(ctx, key, policy)).To(Succeed())
+		Expect(policy.Spec.Egress).To(HaveLen(2))
+		for i, rule := range policy.Spec.Egress {
+			Expect(rule.To).To(HaveLen(1))
+			Expect(rule.Ports).To(HaveLen(1))
+			Expect(rule.To[0].IPBlock.CIDR).To(Equal(allow.Allow[i].CIDR))
+			Expect(rule.Ports[0].Port.IntVal).To(Equal(allow.Allow[i].Port))
+			Expect(rule.Ports[0].Protocol).To(HaveValue(Equal(corev1.ProtocolTCP)))
+		}
+		Expect(reconcileWith(nil)).To(Succeed())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, policy))).To(BeTrue())
+	})
+
+	It("leaves a foreign policy untouched and blocks the restricted Deployment", func() {
+		key := req.NamespacedName
+		policy := &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec:       networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{}},
+		}
+		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, policy)).To(Succeed()) })
+		version := policy.ResourceVersion
+		r.NetworkPolicyEnabled = true
+		agent.Spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{Mode: api.EgressDenyAll}}
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(MatchError(errEgressBlocked))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		agent.Spec.Security = nil
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, policy)).To(Succeed())
+		Expect(policy.ResourceVersion).To(Equal(version))
 	})
 
 	It("keeps the security baseline while applying and clearing container overrides", func() {

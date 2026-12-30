@@ -51,6 +51,45 @@ var _ = Describe("Agent API", func() {
 		}
 	})
 
+	It("validates egress modes and their TCP destinations", func() {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "echo:v1"}, Security: &api.SecuritySpec{}},
+		}
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Security.Egress).To(BeNil())
+
+		domain := api.EgressRule{Domain: "api.example.com", Port: 443}
+		network := api.EgressRule{CIDR: "192.0.2.0/24", Port: 8443}
+		for _, spec := range []api.EgressSpec{
+			{Mode: api.EgressAllowAll},
+			{Mode: api.EgressDenyAll},
+			{Mode: api.EgressAllowList, Allow: []api.EgressRule{domain, network, {CIDR: "2001:db8::/32", Port: 443}}},
+		} {
+			a.Spec.Security.Egress = &spec
+			Expect(k8sClient.Update(ctx, a)).To(Succeed())
+			Expect(a.Spec.Security.Egress).To(Equal(&spec))
+		}
+
+		reject := func(mode api.EgressMode, rules ...api.EgressRule) {
+			GinkgoHelper()
+			a.Spec.Security.Egress = &api.EgressSpec{Mode: mode, Allow: rules}
+			Expect(errors.IsInvalid(k8sClient.Update(ctx, a))).To(BeTrue(), "%s %v", mode, rules)
+		}
+		reject("unknown")
+		reject(api.EgressAllowAll, domain)
+		reject(api.EgressDenyAll, network)
+		reject(api.EgressAllowList)
+		for _, rule := range []api.EgressRule{
+			{Port: 443}, {Domain: domain.Domain, CIDR: network.CIDR, Port: 443},
+			{Domain: "*.example.com", Port: 443}, {Domain: "192.0.2.1", Port: 443},
+			{CIDR: "192.0.2.0/33", Port: 443}, {Domain: domain.Domain}, {CIDR: network.CIDR, Port: 65536},
+		} {
+			reject(api.EgressAllowList, rule)
+		}
+	})
+
 	DescribeTable("validates a local ServiceAccount reference", func(name string, valid bool) {
 		a := &api.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "identity-", Namespace: metav1.NamespaceDefault},

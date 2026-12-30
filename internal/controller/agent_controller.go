@@ -6,6 +6,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -20,7 +21,9 @@ import (
 // AgentReconciler reconciles an Agent and its owned workload and Service.
 type AgentReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme               *runtime.Scheme
+	NetworkPolicyEnabled bool
+	APIReader            client.Reader
 }
 
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents,verbs=get;list;watch
@@ -30,6 +33,8 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
 
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
+
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete
 
 // Reconcile maintains the workload and network endpoint for an active Agent.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -51,7 +56,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		"generation", agent.Generation,
 	)
 
-	deployment, deploymentErr := r.reconcileDeployment(ctx, &agent)
+	var deployment *appsv1.Deployment
+	var deploymentErr error
+	if err := r.reconcileNetworkPolicy(ctx, &agent); err != nil {
+		deploymentErr = errors.Join(errEgressBlocked, err, r.stopAgent(ctx, &agent))
+	} else {
+		deployment, deploymentErr = r.reconcileDeployment(ctx, &agent)
+	}
 	var service *corev1.Service
 	var serviceErr error
 	if deploymentErr == nil {
@@ -73,6 +84,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&agentsv1alpha1.Agent{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
+		Owns(&networkingv1.NetworkPolicy{}).
 		Named("agent").
 		Complete(r)
 }

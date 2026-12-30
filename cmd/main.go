@@ -43,6 +43,9 @@ func main() {
 	var webhookCertPath, webhookCertName, webhookCertKey string
 	var webhookPort int
 	var enableLeaderElection bool
+	var networkPolicyEnabled bool
+	flag.BoolVar(&networkPolicyEnabled, "network-policy-enabled", false,
+		"Enable restricted Agents only on clusters that enforce Kubernetes NetworkPolicy.")
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
@@ -167,8 +170,10 @@ func main() {
 	}
 
 	if err := (&controller.AgentReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:               mgr.GetClient(),
+		Scheme:               mgr.GetScheme(),
+		APIReader:            mgr.GetAPIReader(),
+		NetworkPolicyEnabled: networkPolicyEnabled,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "agent")
 		os.Exit(1)

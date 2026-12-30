@@ -14,7 +14,7 @@ type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
-	// Security configures the agent container inline.
+	// Security configures agent security inline.
 	// +optional
 	Security *SecuritySpec `json:"security,omitempty"`
 
@@ -48,7 +48,7 @@ type AgentSpec struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 
-// SecuritySpec configures how the agent process runs inside its container.
+// SecuritySpec configures the agent container and its Pod's outbound traffic.
 type SecuritySpec struct {
 	// RunAsUser overrides the image's user with a non-root Linux UID.
 	// +kubebuilder:validation:Minimum=1
@@ -61,6 +61,60 @@ type SecuritySpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	ReadOnlyRootFilesystem *bool `json:"readOnlyRootFilesystem,omitempty"`
+
+	// Egress requests outbound restrictions for the entire Pod.
+	// Omit it to leave egress to existing cluster policies.
+	// +optional
+	Egress *EgressSpec `json:"egress,omitempty"`
+}
+
+// EgressMode selects how Kohort manages outbound connections.
+// +kubebuilder:validation:Enum=AllowAll;DenyAll;AllowList
+type EgressMode string
+
+const (
+	// EgressAllowAll leaves existing cluster policies in effect without adding restrictions.
+	EgressAllowAll EgressMode = "AllowAll"
+	// EgressDenyAll requests no outbound connections, including DNS.
+	EgressDenyAll EgressMode = "DenyAll"
+	// EgressAllowList requests only the listed destinations and required DNS lookups.
+	EgressAllowList EgressMode = "AllowList"
+)
+
+// EgressSpec describes outbound traffic for an Agent Pod.
+// +kubebuilder:validation:XValidation:rule="(self.mode == 'AllowList') == has(self.allow)",message="allow is required only for AllowList and must otherwise be omitted"
+type EgressSpec struct {
+	// +required
+	Mode EgressMode `json:"mode"`
+
+	// Allow lists permitted TCP destinations.
+	// +kubebuilder:validation:MaxItems=256
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +optional
+	Allow []EgressRule `json:"allow,omitempty"`
+}
+
+// EgressRule pairs one destination with one TCP port.
+// +kubebuilder:validation:XValidation:rule="has(self.domain) != has(self.cidr)",message="specify exactly one of domain or cidr"
+type EgressRule struct {
+	// Domain is an exact lowercase DNS name. Wildcards are unsupported.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*[.][a-z]([-a-z0-9]{0,61}[a-z0-9])?$`
+	// +optional
+	Domain string `json:"domain,omitempty"`
+
+	// CIDR is an IPv4 or IPv6 network.
+	// +kubebuilder:validation:MaxLength=49
+	// +kubebuilder:validation:XValidation:rule="isCIDR(self)",message="expected a valid network prefix"
+	// +optional
+	CIDR string `json:"cidr,omitempty"`
+
+	// Port is the destination TCP port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +required
+	Port int32 `json:"port"`
 }
 
 // AgentWorkspace provides a separate disk-backed emptyDir for each Pod.

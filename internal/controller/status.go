@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -36,13 +37,15 @@ func setAgentStatus(a *api.Agent, d *appsv1.Deployment, svc *corev1.Service, dep
 	}
 	if deploymentErr != nil {
 		reason := "DeploymentReconcileFailed"
-		if apierrors.HasStatusCause(deploymentErr, metav1.CauseTypeFieldManagerConflict) {
+		if errors.Is(deploymentErr, errEgressBlocked) {
+			reason = "EgressBlocked"
+		} else if apierrors.HasStatusCause(deploymentErr, metav1.CauseTypeFieldManagerConflict) {
 			reason = "DeploymentFieldConflict"
 		}
 		set(api.ConditionDeploymentReady, metav1.ConditionFalse, reason, deploymentErr.Error())
 		set(api.ConditionServiceReady, metav1.ConditionUnknown, "NotChecked", "Service reconciliation was skipped")
 		set(api.ConditionAvailable, metav1.ConditionUnknown, "AvailabilityUnknown", "Deployment could not be verified")
-		set(api.ConditionReady, metav1.ConditionFalse, reason, "Deployment reconciliation failed")
+		set(api.ConditionReady, metav1.ConditionFalse, reason, deploymentErr.Error())
 		return
 	}
 
