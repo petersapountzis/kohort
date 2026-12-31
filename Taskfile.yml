@@ -35,11 +35,11 @@ tasks:
     prompt: Delete kohort-kind and all its workloads?
     cmds: [kind delete cluster --name kohort-kind --kubeconfig "$KUBECONFIG"]
   api:install:
-    desc: Update the Agent CRD without reapplying the sample
+    desc: Install all Kohort CRDs without reapplying samples
     cmds:
       - make manifests
       - '{{.K}} apply -f config/crd/bases'
-      - '{{.K}} wait --for=condition=Established crd/agents.agents.kohort.dev --timeout=60s'
+      - '{{.K}} wait --for=condition=Established -f config/crd/bases --timeout=60s'
   a2a:test:
     desc: Test Agent Card discovery and SendMessage locally
     dir: examples/a2a

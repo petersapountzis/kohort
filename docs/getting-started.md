@@ -18,7 +18,7 @@ task run
 ```
 
 These commands create or reconnect to the `kohort-kind` cluster, install
-both the Agent and SecurityProfile CRDs, and start the controller in the foreground. The Taskfile uses
+all four CRDs, and start the controller in the foreground. The Taskfile uses
 a dedicated kubeconfig at `~/.kube/kohort-kind`.
 
 ## Deploy the echo Agent
@@ -50,7 +50,7 @@ The port forward targets a single Pod. Restart it if that Pod is replaced.
 export KUBECONFIG="$HOME/.kube/kohort-kind"
 kubectl explain agent.spec
 kubectl explain securityprofile.spec.egress
-kubectl -n default get agents,deployments,services
+kubectl -n default get agents,agentcards,deployments,services
 ```
 
 See the [API reference](api.md) for readiness conditions and storage settings.
@@ -67,7 +67,7 @@ workloads, run `task cluster:down`.
 | --- | --- |
 | `task build` | Regenerate code and manifests, run vet, and build `bin/manager`. |
 | `task test` | Run the Go tests against an isolated API server and etcd using envtest. |
-| `task api:install` | Regenerate and install both CRDs without reapplying the sample. |
+| `task api:install` | Regenerate and install all four CRDs without reapplying the sample. |
 
 The [API types](../api/v1alpha1/agent_types.go) define the schema.
 The [reconciler](../internal/controller/agent_controller.go) handles Agent changes.
