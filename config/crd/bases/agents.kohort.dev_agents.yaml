@@ -68,6 +68,19 @@ spec:
                 description: AutomountServiceAccountToken enables Kubernetes API credentials
                   in workload Pods.
                 type: boolean
+              discovery:
+                description: Discovery opts this Agent into runtime discovery. Static
+                  AgentCards are independent.
+                properties:
+                  protocol:
+                    description: Protocol identifies the discovery protocol. A2A uses
+                      the runtime's Agent Card.
+                    enum:
+                    - A2A
+                    type: string
+                required:
+                - protocol
+                type: object
               persistentMounts:
                 description: PersistentMounts attach existing claims independently
                   of the scratch workspace.

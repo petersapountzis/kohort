@@ -25,6 +25,30 @@ var _ = Describe("Agent API", func() {
 		}
 	})
 
+	It("allows Agents to opt into A2A discovery and opt back out", func() {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "discovery-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/discovery:v1"}},
+		}
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Discovery).To(BeNil())
+
+		for _, protocol := range []string{"", "unsupported"} {
+			a.Spec.Discovery = &api.DiscoverySpec{Protocol: protocol}
+			Expect(errors.IsInvalid(k8sClient.Update(ctx, a))).To(BeTrue())
+		}
+
+		discovery := &api.DiscoverySpec{Protocol: "A2A"}
+		a.Spec.Discovery = discovery
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		Expect(a.Spec.Discovery).To(Equal(discovery))
+
+		a.Spec.Discovery = nil
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		Expect(a.Spec.Discovery).To(BeNil())
+	})
+
 	It("distinguishes omitted security from inline settings and preserves explicit false", func() {
 		a := &api.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "security-", Namespace: metav1.NamespaceDefault},

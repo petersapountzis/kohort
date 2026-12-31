@@ -15,6 +15,10 @@ type AgentSpec struct {
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
+	// Discovery opts this Agent into runtime discovery. Static AgentCards are independent.
+	// +optional
+	Discovery *DiscoverySpec `json:"discovery,omitempty"`
+
 	// Security configures agent security inline.
 	// +optional
 	Security *SecuritySpec `json:"security,omitempty"`
@@ -52,6 +56,14 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// DiscoverySpec describes how to discover the capabilities of a running Agent.
+type DiscoverySpec struct {
+	// Protocol identifies the discovery protocol. A2A uses the runtime's Agent Card.
+	// +kubebuilder:validation:Enum=A2A
+	// +required
+	Protocol string `json:"protocol"`
 }
 
 // SecuritySpec configures the agent container and its Pod's outbound traffic.
