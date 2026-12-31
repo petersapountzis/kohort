@@ -1,4 +1,5 @@
-package controller
+// Package parameters validates and renders the inputs to a single AgentRun.
+package parameters
 
 import (
 	"encoding/json"
@@ -101,7 +102,8 @@ func renderRuntime(runtime *api.AgentRuntime, values map[string]string) error {
 	return nil
 }
 
-func validateParameters(spec *api.AgentSpec) error {
+// Validate checks the declared parameters, defaults and runtime template.
+func Validate(spec *api.AgentSpec) error {
 	defaults := make(map[string]string, len(spec.Parameters))
 	for _, p := range spec.Parameters {
 		if p.Required && p.Default != nil {
@@ -119,7 +121,8 @@ func validateParameters(spec *api.AgentSpec) error {
 	return renderRuntime(spec.Runtime.DeepCopy(), defaults)
 }
 
-func runtimeForRun(spec *api.AgentSpec, supplied map[string]apiextensionsv1.JSON) (*api.AgentRuntime, error) {
+// Render validates caller values and returns a copy of the runtime for one run.
+func Render(spec *api.AgentSpec, supplied map[string]apiextensionsv1.JSON) (*api.AgentRuntime, error) {
 	values := make(map[string]string, len(spec.Parameters))
 	for _, p := range spec.Parameters {
 		raw, ok := supplied[p.Name]

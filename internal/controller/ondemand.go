@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
+	"github.com/petersapountzis/kohort/internal/parameters"
 )
 
 // Switching modes drains the Service workload before removing its egress policies.
@@ -51,7 +52,7 @@ func (r *AgentReconciler) resolveRunTemplate(ctx context.Context, agent *api.Age
 	if err != nil {
 		return nil, err
 	}
-	if err := validateParameters(&effective.Spec); err != nil {
+	if err := parameters.Validate(&effective.Spec); err != nil {
 		return nil, err
 	}
 	if err := validateMounts(effective); err != nil {

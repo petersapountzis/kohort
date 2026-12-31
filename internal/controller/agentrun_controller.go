@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
+	"github.com/petersapountzis/kohort/internal/parameters"
 )
 
 // AgentRunReconciler shares workload security and policy enforcement with Services.
@@ -143,10 +144,10 @@ func (r *AgentRunReconciler) prepare(ctx context.Context, run *api.AgentRun) (ct
 	if agent.Spec.Execution.Mode != api.ExecutionOnDemand {
 		return finishRun(run, api.RunFailed, "InvalidMode", "AgentRun requires an OnDemand Agent")
 	}
-	if err := validateParameters(&agent.Spec); err != nil {
+	if err := parameters.Validate(&agent.Spec); err != nil {
 		return finishRun(run, api.RunFailed, "InvalidTemplate", err.Error())
 	}
-	runtime, err := runtimeForRun(&agent.Spec, run.Spec.Parameters)
+	runtime, err := parameters.Render(&agent.Spec, run.Spec.Parameters)
 	if err != nil {
 		return finishRun(run, api.RunFailed, "InvalidParameters", err.Error())
 	}

@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
+	"github.com/petersapountzis/kohort/internal/parameters"
 )
 
 const (
@@ -64,20 +65,20 @@ var _ = Describe("OnDemand templates", func() {
 	It("rejects malformed, unused or incorrectly defaulted parameters", func() {
 		spec := reviewSpec()
 		spec.Runtime.Args = append(spec.Runtime.Args, "${oops")
-		Expect(validateParameters(&spec)).To(HaveOccurred())
+		Expect(parameters.Validate(&spec)).To(HaveOccurred())
 		spec = reviewSpec()
 		spec.Parameters[3].Default = new(scalar(`"false"`))
-		Expect(validateParameters(&spec)).To(HaveOccurred())
+		Expect(parameters.Validate(&spec)).To(HaveOccurred())
 		spec = reviewSpec()
 		spec.Runtime.Args = nil
-		Expect(validateParameters(&spec)).To(HaveOccurred())
+		Expect(parameters.Validate(&spec)).To(HaveOccurred())
 	})
 	It("validates scalar types, rejects unknown names, and never expands caller values twice", func() {
 		agent := &api.Agent{Spec: reviewSpec()}
 		params := map[string]apiextensionsv1.JSON{prNumberParam: scalar("42")}
 		params["repo"] = scalar(`"$(TOKEN) ${notes} with spaces"`)
 		params["strict"] = scalar("true")
-		runtime, err := runtimeForRun(&agent.Spec, params)
+		runtime, err := parameters.Render(&agent.Spec, params)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(runtime.Args).To(Equal([]string{reviewCommand, "$$(TOKEN) $${notes} with spaces", "42", "--strict=true"}))
 		Expect(runtime.Env[1].Value).To(Equal("$$(TOKEN) $${notes} with spaces#42: Check tests"))
@@ -85,18 +86,18 @@ var _ = Describe("OnDemand templates", func() {
 		Expect(agent.Spec.Runtime.Args[1]).To(Equal("${repo}"))
 		for _, v := range []string{`"42"`, "null", "1.5", "true", "[]", "{}"} {
 			params[prNumberParam] = scalar(v)
-			_, err = runtimeForRun(&agent.Spec, params)
+			_, err = parameters.Render(&agent.Spec, params)
 			Expect(err).To(HaveOccurred(), v)
 		}
 		delete(params, prNumberParam)
-		_, err = runtimeForRun(&agent.Spec, params)
+		_, err = parameters.Render(&agent.Spec, params)
 		Expect(err).To(HaveOccurred())
 		params[prNumberParam] = scalar("1")
 		params["image"] = scalar(`"bad"`)
-		_, err = runtimeForRun(&agent.Spec, params)
+		_, err = parameters.Render(&agent.Spec, params)
 		Expect(err).To(HaveOccurred())
 		agent.Spec.Runtime.Args = append(agent.Spec.Runtime.Args, "${missing}")
-		Expect(validateParameters(&agent.Spec)).To(HaveOccurred())
+		Expect(parameters.Validate(&agent.Spec)).To(HaveOccurred())
 	})
 
 })
