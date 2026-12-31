@@ -20,11 +20,19 @@ import (
 
 var errEgressBlocked = errors.New("cannot configure requested egress")
 
-// policyTarget separates policy ownership from Pod selection.
+// A run gets a UID-scoped name and selector, independent of the Agent's Service.
 type policyTarget struct {
 	owner  client.Object
 	labels map[string]string
 	egress *api.EgressSpec
+}
+
+func policyKey(owner client.Object) client.ObjectKey {
+	key := client.ObjectKeyFromObject(owner)
+	if _, ok := owner.(*api.AgentRun); ok {
+		key.Name = "run-" + string(owner.GetUID())
+	}
+	return key
 }
 
 func serviceTarget(agent *api.Agent) policyTarget {
@@ -96,7 +104,7 @@ func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, target pol
 	if err != nil {
 		return err
 	}
-	key := client.ObjectKeyFromObject(target.owner)
+	key := policyKey(target.owner)
 	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
 	if spec == nil {
 		if err := r.Get(ctx, key, policy); err != nil {

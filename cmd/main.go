@@ -175,13 +175,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := (&controller.AgentReconciler{
+	workloads := &controller.AgentReconciler{
 		Client:               mgr.GetClient(),
 		Scheme:               mgr.GetScheme(),
 		APIReader:            mgr.GetAPIReader(),
 		NetworkPolicyEnabled: networkPolicyEnabled,
 		CiliumEnabled:        ciliumEnabled,
-	}).SetupWithManager(mgr); err != nil {
+	}
+	if err := workloads.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "agent")
 		os.Exit(1)
 	}
@@ -189,6 +190,12 @@ func main() {
 		Client: mgr.GetClient(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "agentcard")
+		os.Exit(1)
+	}
+	if err := (&controller.AgentRunReconciler{
+		Workloads: workloads,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "agentrun")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder

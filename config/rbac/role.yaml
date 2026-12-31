@@ -30,9 +30,26 @@ rules:
   - agents.kohort.dev
   resources:
   - agentcards/status
+  - agentruns/status
   - agents/status
   verbs:
   - get
+  - update
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns
+  verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns/finalizers
+  - agents/finalizers
+  verbs:
   - update
 - apiGroups:
   - agents.kohort.dev
@@ -44,12 +61,6 @@ rules:
   - list
   - watch
 - apiGroups:
-  - agents.kohort.dev
-  resources:
-  - agents/finalizers
-  verbs:
-  - update
-- apiGroups:
   - apps
   resources:
   - deployments
@@ -60,6 +71,17 @@ rules:
   - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
   - watch
 - apiGroups:
   - cilium.io

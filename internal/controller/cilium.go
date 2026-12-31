@@ -28,7 +28,7 @@ func (target policyTarget) ciliumPolicy() *ciliumv2.CiliumNetworkPolicy {
 	if egress == nil {
 		return nil
 	}
-	key := client.ObjectKeyFromObject(target.owner)
+	key := policyKey(target.owner)
 	if egress.Mode != api.EgressAllowList {
 		return nil
 	}
@@ -100,7 +100,7 @@ func dnsRule(names policy.PortRulesDNS) policy.EgressRule {
 }
 
 func (r *AgentReconciler) reconcileCiliumPolicy(ctx context.Context, owner client.Object, desired *ciliumv2.CiliumNetworkPolicy) error {
-	key := client.ObjectKeyFromObject(owner)
+	key := policyKey(owner)
 	live := &ciliumv2.CiliumNetworkPolicy{}
 	err := r.APIReader.Get(ctx, key, live)
 	if apierrors.IsNotFound(err) {

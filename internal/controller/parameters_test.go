@@ -14,6 +14,11 @@ import (
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
+const (
+	prNumberParam = "prNumber"
+	reviewCommand = "review"
+)
+
 func scalar(s string) apiextensionsv1.JSON { return apiextensionsv1.JSON{Raw: []byte(s)} }
 
 func reviewSpec() api.AgentSpec {
@@ -21,7 +26,7 @@ func reviewSpec() api.AgentSpec {
 		Execution: api.ExecutionSpec{Mode: api.ExecutionOnDemand},
 		Parameters: []api.Parameter{
 			{Name: "repo", Type: "string", Required: true},
-			{Name: "prNumber", Type: "integer", Required: true},
+			{Name: prNumberParam, Type: "integer", Required: true},
 			{Name: "notes", Type: "string", Default: new(scalar(`"Check tests"`))},
 			{Name: "strict", Type: "boolean", Default: new(scalar("false"))},
 		},
@@ -31,7 +36,7 @@ func reviewSpec() api.AgentSpec {
 				{Name: "TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "credentials"}, Key: "token"}}},
 				{Name: "REVIEW", Value: "${repo}#${prNumber}: ${notes}"},
 			},
-			Args: []string{"review", "${repo}", "${prNumber}", "--strict=${strict}"},
+			Args: []string{reviewCommand, "${repo}", "${prNumber}", "--strict=${strict}"},
 		},
 		Discovery: &api.DiscoverySpec{Static: &api.CardDefinition{
 			Description: "Review a pull request", Skills: []api.AgentSkill{{ID: "review-code", Name: "Review code"}},
@@ -69,24 +74,24 @@ var _ = Describe("OnDemand templates", func() {
 	})
 	It("validates scalar types, rejects unknown names, and never expands caller values twice", func() {
 		agent := &api.Agent{Spec: reviewSpec()}
-		params := map[string]apiextensionsv1.JSON{"prNumber": scalar("42")}
+		params := map[string]apiextensionsv1.JSON{prNumberParam: scalar("42")}
 		params["repo"] = scalar(`"$(TOKEN) ${notes} with spaces"`)
 		params["strict"] = scalar("true")
 		runtime, err := runtimeForRun(&agent.Spec, params)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(runtime.Args).To(Equal([]string{"review", "$$(TOKEN) $${notes} with spaces", "42", "--strict=true"}))
+		Expect(runtime.Args).To(Equal([]string{reviewCommand, "$$(TOKEN) $${notes} with spaces", "42", "--strict=true"}))
 		Expect(runtime.Env[1].Value).To(Equal("$$(TOKEN) $${notes} with spaces#42: Check tests"))
 		Expect(runtime.Env[0].ValueFrom.SecretKeyRef.Name).To(Equal("credentials"))
 		Expect(agent.Spec.Runtime.Args[1]).To(Equal("${repo}"))
 		for _, v := range []string{`"42"`, "null", "1.5", "true", "[]", "{}"} {
-			params["prNumber"] = scalar(v)
+			params[prNumberParam] = scalar(v)
 			_, err = runtimeForRun(&agent.Spec, params)
 			Expect(err).To(HaveOccurred(), v)
 		}
-		delete(params, "prNumber")
+		delete(params, prNumberParam)
 		_, err = runtimeForRun(&agent.Spec, params)
 		Expect(err).To(HaveOccurred())
-		params["prNumber"] = scalar("1")
+		params[prNumberParam] = scalar("1")
 		params["image"] = scalar(`"bad"`)
 		_, err = runtimeForRun(&agent.Spec, params)
 		Expect(err).To(HaveOccurred())
