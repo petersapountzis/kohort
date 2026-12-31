@@ -15,8 +15,12 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.execution.mode
+      name: Mode
+      type: string
     - jsonPath: .spec.replicas
       name: Desired
+      priority: 1
       type: integer
     - jsonPath: .status.conditions[?(@.type=='Ready')].status
       name: Ready
