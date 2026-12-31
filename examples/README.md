@@ -18,6 +18,12 @@ task echo:check
 
 The check sends 20 requests through the Service and prints counts by Pod.
 
+## On-demand PR size check
+
+[Register a reviewer and run it twice](ondemand/README.md). Discover its
+skill and parameter defaults on an AgentCard, submit a pull request ID
+and inspect the Job logs. The example uses offline data.
+
 ## A2A text statistics
 
 The [text statistics agent](a2a/server.py) uses the Python A2A SDK

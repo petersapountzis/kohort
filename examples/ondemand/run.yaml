@@ -1,0 +1,9 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: AgentRun
+metadata:
+  generateName: pr-size-
+spec:
+  agentRef:
+    name: pr-size
+  parameters:
+    pullRequest: "kohort#42"

@@ -1,0 +1,30 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: pr-size
+spec:
+  execution:
+    mode: OnDemand
+  discovery:
+    static:
+      description: Flag large pull requests using offline sample data.
+      skills:
+        - id: check-pr-size
+          name: Check pull request size
+          tags: [review, git]
+  parameters:
+    - name: pullRequest
+      type: string
+      required: true
+      description: "Sample pull request ID (kohort#42 or kohort#43)."
+    - name: maxLines
+      type: integer
+      default: 100
+      description: Maximum combined additions and deletions before flagging a PR.
+  runtime:
+    image: kohort-pr-size:v1
+    args:
+      - "--max-lines=${maxLines}"
+    env:
+      - name: PULL_REQUEST
+        value: "${pullRequest}"
