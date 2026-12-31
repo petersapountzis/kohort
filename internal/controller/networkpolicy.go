@@ -20,13 +20,28 @@ import (
 
 var errEgressBlocked = errors.New("cannot configure requested egress")
 
-func networkPolicyForAgent(agent *api.Agent) (*networkingv1.NetworkPolicySpec, error) {
-	if agent.Spec.Security == nil || agent.Spec.Security.Egress == nil {
+// policyTarget separates policy ownership from Pod selection.
+type policyTarget struct {
+	owner  client.Object
+	labels map[string]string
+	egress *api.EgressSpec
+}
+
+func serviceTarget(agent *api.Agent) policyTarget {
+	target := policyTarget{owner: agent, labels: agentSelector(agent)}
+	if agent.Spec.Security != nil {
+		target.egress = agent.Spec.Security.Egress
+	}
+	return target
+}
+
+func (target policyTarget) networkPolicy() (*networkingv1.NetworkPolicySpec, error) {
+	egress := target.egress
+	if egress == nil {
 		return nil, nil
 	}
-	egress := agent.Spec.Security.Egress
 	spec := &networkingv1.NetworkPolicySpec{
-		PodSelector: metav1.LabelSelector{MatchLabels: agentSelector(agent)},
+		PodSelector: metav1.LabelSelector{MatchLabels: target.labels},
 		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
 	}
 	switch egress.Mode {
@@ -58,49 +73,50 @@ func networkPolicyForAgent(agent *api.Agent) (*networkingv1.NetworkPolicySpec, e
 }
 
 func (r *AgentReconciler) reconcileEgress(ctx context.Context, agent *api.Agent) error {
-	domains := ciliumPolicyForAgent(agent)
-	if domains != nil && (!r.CiliumEnabled || !r.ciliumAvailable) {
-		return errors.New("domain rules require --cilium-enabled and the CiliumNetworkPolicy API")
+	return r.reconcilePolicies(ctx, serviceTarget(agent))
+}
+
+func (r *AgentReconciler) reconcilePolicies(ctx context.Context, target policyTarget) error {
+	domains := target.ciliumPolicy()
+	if err := r.checkEgressSupport(target.egress, domains != nil); err != nil {
+		return err
 	}
 	// Install the native isolation policy first, even for a domain-only list.
-	if err := r.reconcileNetworkPolicy(ctx, agent); err != nil {
+	if err := r.reconcileNetworkPolicy(ctx, target); err != nil {
 		return err
 	}
 	if !r.ciliumAvailable {
 		return nil
 	}
-	return r.reconcileCiliumPolicy(ctx, agent, domains)
+	return r.reconcileCiliumPolicy(ctx, target.owner, domains)
 }
 
-func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, agent *api.Agent) error {
-	spec, err := networkPolicyForAgent(agent)
+func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, target policyTarget) error {
+	spec, err := target.networkPolicy()
 	if err != nil {
 		return err
 	}
-	key := client.ObjectKeyFromObject(agent)
+	key := client.ObjectKeyFromObject(target.owner)
 	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
 	if spec == nil {
 		if err := r.Get(ctx, key, policy); err != nil {
 			return client.IgnoreNotFound(err)
 		}
-		if !metav1.IsControlledBy(policy, agent) || !policy.DeletionTimestamp.IsZero() {
+		if !metav1.IsControlledBy(policy, target.owner) || !policy.DeletionTimestamp.IsZero() {
 			return nil
 		}
 		preconditions := client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}
 		return client.IgnoreNotFound(r.Delete(ctx, policy, preconditions))
 	}
-	if !r.NetworkPolicyEnabled {
-		return errors.New("NetworkPolicy enforcement has not been confirmed by the cluster operator")
-	}
 
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, policy, func() error {
-		if policy.ResourceVersion != "" && !metav1.IsControlledBy(policy, agent) {
-			return fmt.Errorf("network policy %s is not controlled by Agent UID %s", key, agent.UID)
+		if policy.ResourceVersion != "" && !metav1.IsControlledBy(policy, target.owner) {
+			return fmt.Errorf("network policy %s is not controlled by workload UID %s", key, target.owner.GetUID())
 		}
 		if !policy.DeletionTimestamp.IsZero() {
 			return fmt.Errorf("network policy %s is deleting", key)
 		}
-		if err := ctrl.SetControllerReference(agent, policy, r.Scheme); err != nil {
+		if err := ctrl.SetControllerReference(target.owner, policy, r.Scheme); err != nil {
 			return err
 		}
 		policy.Spec = *spec
@@ -114,7 +130,7 @@ func (r *AgentReconciler) reconcileNetworkPolicy(ctx context.Context, agent *api
 	if err := r.APIReader.Get(ctx, key, live); err != nil {
 		return err
 	}
-	if !live.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(live, agent) || !equality.Semantic.DeepEqual(live.Spec, *spec) {
+	if !live.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(live, target.owner) || !equality.Semantic.DeepEqual(live.Spec, *spec) {
 		return fmt.Errorf("network policy %s does not match requested egress", key)
 	}
 	return nil
@@ -141,4 +157,14 @@ func (r *AgentReconciler) stopAgent(ctx context.Context, agent *api.Agent) error
 	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	d.Spec.Replicas = new(int32(0))
 	return r.Patch(ctx, d, patch, client.FieldOwner(workloadManager))
+}
+
+func (r *AgentReconciler) checkEgressSupport(egress *api.EgressSpec, domains bool) error {
+	if domains && (!r.CiliumEnabled || !r.ciliumAvailable) {
+		return errors.New("domain rules require --cilium-enabled and the CiliumNetworkPolicy API")
+	}
+	if egress != nil && egress.Mode != api.EgressAllowAll && !r.NetworkPolicyEnabled {
+		return errors.New("NetworkPolicy enforcement has not been confirmed by the cluster operator")
+	}
+	return nil
 }

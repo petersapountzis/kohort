@@ -21,13 +21,14 @@ import (
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-// ciliumPolicyForAgent adds DNS and domain permissions alongside the native
+// ciliumPolicy adds DNS and domain permissions alongside the native
 // NetworkPolicy. CIDR rules stay in the native policy, including for mixed lists.
-func ciliumPolicyForAgent(agent *api.Agent) *ciliumv2.CiliumNetworkPolicy {
-	if agent.Spec.Security == nil || agent.Spec.Security.Egress == nil {
+func (target policyTarget) ciliumPolicy() *ciliumv2.CiliumNetworkPolicy {
+	egress := target.egress
+	if egress == nil {
 		return nil
 	}
-	egress := agent.Spec.Security.Egress
+	key := client.ObjectKeyFromObject(target.owner)
 	if egress.Mode != api.EgressAllowList {
 		return nil
 	}
@@ -52,8 +53,8 @@ func ciliumPolicyForAgent(agent *api.Agent) *ciliumv2.CiliumNetworkPolicy {
 
 	return &ciliumv2.CiliumNetworkPolicy{
 		TypeMeta:   metav1.TypeMeta{APIVersion: ciliumv2.SchemeGroupVersion.String(), Kind: ciliumv2.CNPKindDefinition},
-		ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace},
-		Spec:       &policy.Rule{EndpointSelector: podSelector(agentSelector(agent)), Egress: rules},
+		ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+		Spec:       &policy.Rule{EndpointSelector: podSelector(target.labels), Egress: rules},
 	}
 }
 
@@ -98,15 +99,15 @@ func dnsRule(names policy.PortRulesDNS) policy.EgressRule {
 	}
 }
 
-func (r *AgentReconciler) reconcileCiliumPolicy(ctx context.Context, agent *api.Agent, desired *ciliumv2.CiliumNetworkPolicy) error {
-	key := client.ObjectKeyFromObject(agent)
+func (r *AgentReconciler) reconcileCiliumPolicy(ctx context.Context, owner client.Object, desired *ciliumv2.CiliumNetworkPolicy) error {
+	key := client.ObjectKeyFromObject(owner)
 	live := &ciliumv2.CiliumNetworkPolicy{}
 	err := r.APIReader.Get(ctx, key, live)
 	if apierrors.IsNotFound(err) {
 		if desired == nil {
 			return nil
 		}
-		if err := ctrl.SetControllerReference(agent, desired, r.Scheme); err != nil {
+		if err := ctrl.SetControllerReference(owner, desired, r.Scheme); err != nil {
 			return err
 		}
 		if err := r.Create(ctx, desired); err != nil {
@@ -117,11 +118,11 @@ func (r *AgentReconciler) reconcileCiliumPolicy(ctx context.Context, agent *api.
 	if err != nil {
 		return err
 	}
-	if !metav1.IsControlledBy(live, agent) {
+	if !metav1.IsControlledBy(live, owner) {
 		if desired == nil {
 			return nil
 		}
-		return fmt.Errorf("CiliumNetworkPolicy %s is not controlled by Agent UID %s", key, agent.UID)
+		return fmt.Errorf("CiliumNetworkPolicy %s is not controlled by workload UID %s", key, owner.GetUID())
 	}
 	if !live.DeletionTimestamp.IsZero() {
 		return errCiliumPending

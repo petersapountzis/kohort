@@ -13,19 +13,19 @@ import (
 func TestCiliumDomainRules(t *testing.T) {
 	g := NewWithT(t)
 	agent := &api.Agent{ObjectMeta: metav1.ObjectMeta{Name: "researcher", Namespace: "lab"}}
-	g.Expect(ciliumPolicyForAgent(agent)).To(BeNil())
+	g.Expect(serviceTarget(agent).ciliumPolicy()).To(BeNil())
 	egress := &api.EgressSpec{Mode: api.EgressDenyAll}
 	agent.Spec.Security = &api.SecuritySpec{Egress: egress}
-	g.Expect(ciliumPolicyForAgent(agent)).To(BeNil())
+	g.Expect(serviceTarget(agent).ciliumPolicy()).To(BeNil())
 	egress.Mode = api.EgressAllowList
 	egress.Allow = []api.EgressRule{{CIDR: "2001:db8:1::/48", Port: 443}}
-	g.Expect(ciliumPolicyForAgent(agent)).To(BeNil())
+	g.Expect(serviceTarget(agent).ciliumPolicy()).To(BeNil())
 	egress.Allow = append(egress.Allow,
 		api.EgressRule{Domain: "api.example.org", Port: 443},
 		api.EgressRule{Domain: "other.example.org", Port: 8443, TLS: new(false)},
 		api.EgressRule{Domain: "api.example.org", Port: 9443, TLS: new(true)},
 	)
-	policy := ciliumPolicyForAgent(agent)
+	policy := serviceTarget(agent).ciliumPolicy()
 	g.Expect(policy).NotTo(BeNil())
 	data, err := json.Marshal(policy.DeepCopy())
 	g.Expect(err).NotTo(HaveOccurred())

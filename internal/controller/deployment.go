@@ -52,27 +52,7 @@ func deploymentForAgent(
 	selector := metaapply.LabelSelector().
 		WithMatchLabels(labels)
 
-	container := agentContainer(agent.Spec.Runtime)
-	container.WithSecurityContext(agentSecurityContext(agent.Spec.Security))
-
-	seccomp := coreapply.SeccompProfile().WithType(corev1.SeccompProfileTypeRuntimeDefault)
-	podSecurity := coreapply.PodSecurityContext().
-		WithRunAsNonRoot(true).
-		WithSeccompProfile(seccomp)
-
-	// Explicitly reset the identity on removal. Omitting the field can leave
-	// the previous account in place through the deprecated serviceAccount alias.
-	account := agent.Spec.ServiceAccountName
-	if account == "" {
-		account = "default"
-	}
-	podSpec := coreapply.PodSpec().
-		WithSecurityContext(podSecurity).
-		WithServiceAccountName(account).
-		WithAutomountServiceAccountToken(ptr.Deref(agent.Spec.AutomountServiceAccountToken, false))
-	addStorage(podSpec, container, &agent.Spec)
-	addFileMounts(podSpec, container, agent.Spec.Runtime.Files)
-	podSpec.WithContainers(container)
+	podSpec := workloadPodSpec(agent, agentContainer(agent.Spec.Runtime))
 
 	template := coreapply.PodTemplateSpec().
 		WithLabels(labels).
@@ -103,6 +83,32 @@ func agentSecurityContext(spec *agentsv1alpha1.SecuritySpec) *coreapply.Security
 		security.WithRunAsUser(*spec.RunAsUser)
 	}
 	return security
+}
+
+// workloadPodSpec shares security, identity and storage between Services and Jobs.
+func workloadPodSpec(agent *agentsv1alpha1.Agent, container *coreapply.ContainerApplyConfiguration) *coreapply.PodSpecApplyConfiguration {
+	container.WithSecurityContext(agentSecurityContext(agent.Spec.Security))
+
+	seccomp := coreapply.SeccompProfile().WithType(corev1.SeccompProfileTypeRuntimeDefault)
+	podSecurity := coreapply.PodSecurityContext().
+		WithRunAsNonRoot(true).
+		WithSeccompProfile(seccomp)
+
+	// Explicitly reset the identity on removal. Omitting the field can leave
+	// the previous account in place through the deprecated serviceAccount alias.
+	account := agent.Spec.ServiceAccountName
+	if account == "" {
+		account = "default"
+	}
+	podSpec := coreapply.PodSpec().
+		WithSecurityContext(podSecurity).
+		WithServiceAccountName(account).
+		WithAutomountServiceAccountToken(ptr.Deref(agent.Spec.AutomountServiceAccountToken, false))
+	addStorage(podSpec, container, &agent.Spec)
+	addFileMounts(podSpec, container, agent.Spec.Runtime.Files)
+	podSpec.WithContainers(container)
+
+	return podSpec
 }
 
 func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.ContainerApplyConfiguration, spec *agentsv1alpha1.AgentSpec) {
@@ -175,12 +181,11 @@ func agentContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApp
 		WithTCPSocket(tcpSocket).
 		WithPeriodSeconds(2)
 
-	container := coreapply.Container().
-		WithName("agent").
-		WithImage(runtime.Image).
-		WithPorts(port).
-		WithReadinessProbe(readinessProbe)
+	return workloadContainer(runtime).WithPorts(port).WithReadinessProbe(readinessProbe)
+}
 
+func workloadContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApplyConfiguration {
+	container := coreapply.Container().WithName("agent").WithImage(runtime.Image)
 	if r := runtime.Resources; r != nil {
 		resources := coreapply.ResourceRequirements()
 		if r.Requests != nil {
@@ -311,17 +316,8 @@ func (r *AgentReconciler) finishDeploymentCreation(ctx context.Context, d *appsv
 }
 
 func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) (*appsv1.Deployment, error) {
-	// Each list has unique paths in the CRD. Check across lists before sending SSA.
-	if len(agent.Spec.Runtime.Files) > 0 && len(agent.Spec.PersistentMounts) > 0 {
-		paths := sets.New[string]()
-		for _, m := range agent.Spec.PersistentMounts {
-			paths.Insert(m.MountPath)
-		}
-		for _, f := range agent.Spec.Runtime.Files {
-			if paths.Has(f.MountPath) {
-				return nil, fmt.Errorf("mount path %q is used by both runtime.files and persistentMounts", f.MountPath)
-			}
-		}
+	if err := validateMounts(agent); err != nil {
+		return nil, err
 	}
 	key := client.ObjectKeyFromObject(agent)
 	existing := &appsv1.Deployment{}
@@ -364,4 +360,20 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agents
 		return nil, err
 	}
 	return applied, nil
+}
+
+func validateMounts(agent *agentsv1alpha1.Agent) error {
+	// Each list has unique paths in the CRD. Check across lists before sending SSA.
+	if len(agent.Spec.Runtime.Files) > 0 && len(agent.Spec.PersistentMounts) > 0 {
+		paths := sets.New[string]()
+		for _, m := range agent.Spec.PersistentMounts {
+			paths.Insert(m.MountPath)
+		}
+		for _, f := range agent.Spec.Runtime.Files {
+			if paths.Has(f.MountPath) {
+				return fmt.Errorf("mount path %q is used by both runtime.files and persistentMounts", f.MountPath)
+			}
+		}
+	}
+	return nil
 }

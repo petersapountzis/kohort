@@ -197,11 +197,11 @@ var _ = Describe("Agent controller", func() {
 		agent.Spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{
 			Mode: api.EgressAllowList, Allow: []api.EgressRule{{Domain: "foreign.example.org", Port: 443}},
 		}}
-		foreign := ciliumPolicyForAgent(agent)
+		foreign := serviceTarget(agent).ciliumPolicy()
 		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, foreign)).To(Succeed()) })
 		version := foreign.ResourceVersion
-		Expect(r.reconcileCiliumPolicy(ctx, agent, ciliumPolicyForAgent(agent))).To(HaveOccurred())
+		Expect(r.reconcileCiliumPolicy(ctx, agent, serviceTarget(agent).ciliumPolicy())).To(HaveOccurred())
 		Expect(r.reconcileCiliumPolicy(ctx, agent, nil)).To(Succeed())
 		Expect(k8sClient.Get(ctx, req.NamespacedName, foreign)).To(Succeed())
 		Expect(foreign.ResourceVersion).To(Equal(version))
