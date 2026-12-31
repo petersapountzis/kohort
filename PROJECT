@@ -26,4 +26,12 @@ resources:
   kind: SecurityProfile
   path: github.com/petersapountzis/kohort/api/v1alpha1
   version: v1alpha1
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: kohort.dev
+  group: agents
+  kind: AgentCard
+  path: github.com/petersapountzis/kohort/api/v1alpha1
+  version: v1alpha1
 version: "3"

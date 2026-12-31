@@ -3,6 +3,7 @@ module github.com/petersapountzis/kohort
 go 1.26.6
 
 require (
+	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/cilium/cilium v1.20.6
 	github.com/onsi/ginkgo/v2 v2.28.1
 	github.com/onsi/gomega v1.40.0

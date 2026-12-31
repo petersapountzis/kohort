@@ -1,0 +1,284 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: agentcards.agents.kohort.dev
+spec:
+  group: agents.kohort.dev
+  names:
+    kind: AgentCard
+    listKind: AgentCardList
+    plural: agentcards
+    singular: agentcard
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=='Available')].status
+      name: Available
+      type: string
+    - jsonPath: .spec.agentRef.name
+      name: Agent
+      type: string
+    - jsonPath: .spec.description
+      name: Description
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: AgentCard is a catalog entry. It makes no claim about the Agent's
+          availability.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AgentCardSpec advertises the skills of an Agent, even when
+              it has no running Pods.
+            properties:
+              agentRef:
+                description: AgentRef selects the Agent in this card's namespace.
+                properties:
+                  name:
+                    pattern: ^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
+              capabilities:
+                description: Capabilities describes optional A2A features supported
+                  by the runtime.
+                properties:
+                  pushNotifications:
+                    description: PushNotifications indicates support for asynchronous
+                      task notifications.
+                    type: boolean
+                  streaming:
+                    description: Streaming indicates support for streaming task updates.
+                    type: boolean
+                type: object
+              defaultInputModes:
+                description: DefaultInputModes lists media types accepted by the agent.
+                items:
+                  minLength: 1
+                  type: string
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              defaultOutputModes:
+                description: DefaultOutputModes lists media types returned by the
+                  agent.
+                items:
+                  minLength: 1
+                  type: string
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              description:
+                description: Description summarizes when to use this Agent.
+                minLength: 1
+                type: string
+              skills:
+                description: Skills lists the capabilities callers can discover by
+                  ID.
+                items:
+                  description: AgentSkill describes one capability advertised by an
+                    Agent.
+                  properties:
+                    description:
+                      description: Description explains what the skill does.
+                      type: string
+                    id:
+                      description: ID identifies the skill within this card.
+                      minLength: 1
+                      type: string
+                    name:
+                      description: Name is the human-readable name of the skill.
+                      minLength: 1
+                      type: string
+                    tags:
+                      description: Tags are keywords for finding the skill.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - id
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              supportedInterfaces:
+                description: |-
+                  SupportedInterfaces declares A2A endpoints in preference order.
+                  Omit for a catalog entry without a callable A2A interface.
+                items:
+                  description: AgentInterfaceSpec describes an A2A interface on the
+                    referenced Agent's Service.
+                  properties:
+                    path:
+                      default: /
+                      description: Path is the invocation path on the Service, excluding
+                        the host, query and fragment.
+                      pattern: ^/([a-zA-Z0-9_~-][a-zA-Z0-9._~-]*/)*([a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)?$
+                      type: string
+                    protocolBinding:
+                      description: ProtocolBinding selects the transport used for
+                        A2A requests.
+                      enum:
+                      - JSONRPC
+                      - GRPC
+                      - HTTP+JSON
+                      type: string
+                    protocolVersion:
+                      description: ProtocolVersion is the A2A version spoken at this
+                        path.
+                      enum:
+                      - "1.0"
+                      type: string
+                  required:
+                  - protocolBinding
+                  - protocolVersion
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              version:
+                description: Version identifies the agent release, independently of
+                  the A2A protocol version.
+                minLength: 1
+                type: string
+            required:
+            - agentRef
+            - description
+            - skills
+            type: object
+            x-kubernetes-validations:
+            - message: A2A interfaces require version, defaultInputModes and defaultOutputModes
+              rule: '!has(self.supportedInterfaces) || (has(self.version) && has(self.defaultInputModes)
+                && has(self.defaultOutputModes))'
+          status:
+            description: AgentCardStatus describes the in-cluster endpoints resolved
+              for this card.
+            properties:
+              conditions:
+                description: Conditions report availability independently of catalog
+                  membership.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              supportedInterfaces:
+                description: SupportedInterfaces contains the resolved Service URLs
+                  in preference order.
+                items:
+                  description: |-
+                    AgentInterface declares a combination of a target URL and a transport protocol for interacting
+                    with the agent.
+                    This allows agents to expose the same functionality over multiple transport mechanisms.
+                  properties:
+                    protocolBinding:
+                      description: |-
+                        ProtocolBinding is the protocol binding supported at this URL.
+                        This is an open form string, to be easily extended for other protocol bindings.
+                      type: string
+                    protocolVersion:
+                      description: ProtocolVersion is the version of the A2A protocol
+                        this interface exposes.
+                      type: string
+                    tenant:
+                      description: Tenant is an optional ID of the agent owner.
+                      type: string
+                    url:
+                      description: URL is the URL where this interface is available.
+                      type: string
+                  required:
+                  - protocolBinding
+                  - protocolVersion
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

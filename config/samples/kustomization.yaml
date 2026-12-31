@@ -2,4 +2,5 @@
 resources:
 - agents_v1alpha1_agent.yaml
 - agents_v1alpha1_securityprofile.yaml
+- agents_v1alpha1_agentcard.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples
