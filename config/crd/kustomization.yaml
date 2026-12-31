@@ -5,6 +5,7 @@ resources:
 - bases/agents.kohort.dev_agents.yaml
 - bases/agents.kohort.dev_securityprofiles.yaml
 - bases/agents.kohort.dev_agentcards.yaml
+- bases/agents.kohort.dev_agentruns.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

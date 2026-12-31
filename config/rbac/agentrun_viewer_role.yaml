@@ -1,0 +1,23 @@
+# Grants read-only access to AgentRuns.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: kohort
+    app.kubernetes.io/managed-by: kustomize
+  name: agentrun-viewer-role
+rules:
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns/status
+  verbs:
+  - get

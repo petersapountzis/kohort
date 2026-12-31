@@ -1,0 +1,25 @@
+# Allows submitting, reading and deleting AgentRuns.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: kohort
+    app.kubernetes.io/managed-by: kustomize
+  name: agentrun-editor-role
+rules:
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agentruns/status
+  verbs:
+  - get
