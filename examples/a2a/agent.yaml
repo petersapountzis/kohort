@@ -4,6 +4,8 @@ metadata:
   name: text-stats
   namespace: default
 spec:
+  discovery:
+    protocol: A2A
   runtime:
     image: kohort-text-stats:v1
     resources:

@@ -1,15 +1,11 @@
 package controller
 
 import (
-	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/yaml"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -60,10 +56,11 @@ var _ = Describe("AgentCard API", func() {
 
 	Context("with A2A interfaces", func() {
 		BeforeEach(func() {
-			data, err := os.ReadFile(filepath.Join("..", "..", "examples", "a2a", "agentcard.yaml"))
-			Expect(err).NotTo(HaveOccurred())
-			card = &api.AgentCard{}
-			Expect(yaml.NewYAMLToJSONDecoder(bytes.NewReader(data)).Decode(card)).To(Succeed())
+			card.TypeMeta = metav1.TypeMeta{APIVersion: api.SchemeGroupVersion.String(), Kind: "AgentCard"}
+			card.Spec.Version = "1.0.0"
+			card.Spec.DefaultInputModes = []string{"text/plain"}
+			card.Spec.DefaultOutputModes = []string{"application/json"}
+			card.Spec.SupportedInterfaces = []api.AgentInterfaceSpec{{ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version, Path: "/"}}
 		})
 
 		It("admits the text-stats example and separates resolved URLs from user input", func() {

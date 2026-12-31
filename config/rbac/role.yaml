@@ -19,11 +19,12 @@ rules:
   - agents.kohort.dev
   resources:
   - agentcards
-  - agents
-  - securityprofiles
   verbs:
+  - create
+  - delete
   - get
   - list
+  - update
   - watch
 - apiGroups:
   - agents.kohort.dev
@@ -33,6 +34,15 @@ rules:
   verbs:
   - get
   - update
+- apiGroups:
+  - agents.kohort.dev
+  resources:
+  - agents
+  - securityprofiles
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - agents.kohort.dev
   resources:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	corev1 "k8s.io/api/core/v1"
@@ -15,97 +16,183 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-const cardAgentIndex = "spec.agentRef.name"
+const cardSourceKey = "agents.kohort.dev/card-source"
 
-// AgentCardReconciler resolves static cards against their referenced workloads.
+// AgentCardReconciler publishes one public contract per opted-in Agent.
 type AgentCardReconciler struct {
 	client.Client
+	fetch func(context.Context, *corev1.Service) (*api.CardDefinition, error)
 }
 
-// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agentcards,verbs=get;list;watch
+// +kubebuilder:rbac:groups=agents.kohort.dev,resources=agentcards,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agentcards/status,verbs=get;update
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch
 
-// Reconcile updates only the card's status. The author owns the advertised skills.
 func (r *AgentCardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var card api.AgentCard
-	if err := r.Get(ctx, req.NamespacedName, &card); err != nil {
+	key := req.NamespacedName
+	var agent api.Agent
+	if err := r.Get(ctx, key, &agent); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !card.DeletionTimestamp.IsZero() {
+	if !agent.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
+	}
+
+	var card api.AgentCard
+	err := r.Get(ctx, key, &card)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, err
+	}
+	exists := err == nil
+	if exists && !card.DeletionTimestamp.IsZero() {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	discovery := agent.Spec.Discovery
+	if exists && !metav1.IsControlledBy(&card, &agent) {
+		if discovery == nil {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("AgentCard %s already exists outside this Agent's ownership", key)
+	}
+	if discovery == nil || (exists && discovery.Protocol == "A2A" && card.Annotations[cardSourceKey] != discovery.Protocol) {
+		// Never present static skills as if they came from a runtime.
+		if !exists {
+			return ctrl.Result{}, nil
+		}
+		guard := client.Preconditions{UID: &card.UID, ResourceVersion: &card.ResourceVersion}
+		return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, &card, guard))
+	}
+
+	service, err := r.cardService(ctx, &agent)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	definition := discovery.Static
+	result := ctrl.Result{}
+	var fetchErr error
+	if discovery.Protocol == "A2A" {
+		result.RequeueAfter = 5 * time.Minute
+		if service != nil && currentAvailability(&agent) == metav1.ConditionTrue {
+			fetch := r.fetch
+			if fetch == nil {
+				fetch = fetchAgentCard
+			}
+			definition, fetchErr = fetch(ctx, service)
+		}
+		// Preserve the last known skills while paused. Never invent a card
+		// from a missing or invalid first response.
+		if definition == nil && !exists {
+			if fetchErr != nil {
+				return ctrl.Result{}, fetchErr
+			}
+			return result, nil
+		}
+	}
+	if definition != nil {
+		desired := api.AgentCardSpec{
+			AgentRef:       api.AgentReference{Name: agent.Name},
+			Parameters:     agent.Spec.Parameters,
+			CardDefinition: *definition,
+		}
+		if err := r.publishCard(ctx, &agent, &card, desired); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	before := card.Status.DeepCopy()
-	if err := r.resolveCard(ctx, &card); err != nil {
-		return ctrl.Result{}, err
+	setCardStatus(&card, &agent, service, fetchErr)
+	if !equality.Semantic.DeepEqual(*before, card.Status) {
+		if err := r.Status().Update(ctx, &card); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
-	if equality.Semantic.DeepEqual(*before, card.Status) {
-		return ctrl.Result{}, nil
+	if fetchErr != nil {
+		return ctrl.Result{}, fetchErr
 	}
-	return ctrl.Result{}, r.Status().Update(ctx, &card)
+	return result, nil
 }
 
-func (r *AgentCardReconciler) resolveCard(ctx context.Context, card *api.AgentCard) error {
-	// Drop old URLs when a reference changes or the backing Service disappears.
-	card.Status.SupportedInterfaces = nil
-	setAvailable := func(status metav1.ConditionStatus, reason, message string) {
-		meta.SetStatusCondition(&card.Status.Conditions, metav1.Condition{
-			Type: api.ConditionAvailable, Status: status, Reason: reason, Message: message,
-			ObservedGeneration: card.Generation,
-		})
+func (r *AgentCardReconciler) publishCard(ctx context.Context, agent *api.Agent, card *api.AgentCard, desired api.AgentCardSpec) error {
+	source := agent.Spec.Discovery.Protocol
+	if source == "" {
+		source = "static"
 	}
-
-	key := client.ObjectKey{Namespace: card.Namespace, Name: card.Spec.AgentRef.Name}
-	var agent api.Agent
-	if err := r.Get(ctx, key, &agent); apierrors.IsNotFound(err) {
-		setAvailable(metav1.ConditionFalse, "AgentNotFound", "Referenced Agent does not exist")
-		return nil
-	} else if err != nil {
-		return err
+	if card.Annotations == nil {
+		card.Annotations = make(map[string]string)
 	}
-	if !agent.DeletionTimestamp.IsZero() {
-		setAvailable(metav1.ConditionFalse, "AgentDeleting", "Referenced Agent is being deleted")
-		return nil
-	}
-
-	// Kohort gives an Agent and its Service the same namespace and name.
-	var service corev1.Service
-	if err := r.Get(ctx, key, &service); apierrors.IsNotFound(err) {
-		setAvailable(metav1.ConditionFalse, "ServiceNotFound", "Waiting for the Agent's Service")
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if !matchesAgentService(&agent, &service) {
-		setAvailable(metav1.ConditionFalse, "ServiceUnavailable", "Waiting for the Agent's managed HTTP Service")
-		return nil
-	}
-
-	// The Service address survives scale-to-zero. Availability is a separate signal.
-	baseURL := fmt.Sprintf("http://%s.%s.svc.cluster.local", service.Name, service.Namespace)
-	for _, declared := range card.Spec.SupportedInterfaces {
-		endpoint := a2a.AgentInterface{
-			URL:             baseURL + declared.Path,
-			ProtocolBinding: declared.ProtocolBinding,
-			ProtocolVersion: declared.ProtocolVersion,
+	sourceChanged := card.Annotations[cardSourceKey] != source
+	card.Annotations[cardSourceKey] = source
+	if card.ResourceVersion == "" {
+		card.Name, card.Namespace = agent.Name, agent.Namespace
+		card.Spec = desired
+		if err := ctrl.SetControllerReference(agent, card, r.Scheme()); err != nil {
+			return err
 		}
-		card.Status.SupportedInterfaces = append(card.Status.SupportedInterfaces, endpoint)
+		return r.Create(ctx, card)
 	}
-
-	available := meta.FindStatusCondition(agent.Status.Conditions, api.ConditionAvailable)
-	if available == nil || available.ObservedGeneration != agent.Generation {
-		setAvailable(metav1.ConditionUnknown, "AgentStatusPending", "Waiting for the current Agent generation")
+	if !sourceChanged && equality.Semantic.DeepEqual(card.Spec, desired) {
 		return nil
 	}
-	setAvailable(available.Status, available.Reason, available.Message)
-	return nil
+	card.Spec = desired
+	return r.Update(ctx, card)
+}
+
+func (r *AgentCardReconciler) cardService(ctx context.Context, agent *api.Agent) (*corev1.Service, error) {
+	if agent.Spec.Execution.Mode == api.ExecutionOnDemand {
+		return nil, nil
+	}
+	var service corev1.Service
+	if err := r.Get(ctx, client.ObjectKeyFromObject(agent), &service); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if !matchesAgentService(agent, &service) {
+		return nil, nil
+	}
+	return &service, nil
+}
+
+func currentAvailability(agent *api.Agent) metav1.ConditionStatus {
+	c := meta.FindStatusCondition(agent.Status.Conditions, api.ConditionAvailable)
+	if c == nil || c.ObservedGeneration != agent.Generation {
+		return metav1.ConditionUnknown
+	}
+	return c.Status
+}
+
+func setCardStatus(card *api.AgentCard, agent *api.Agent, service *corev1.Service, fetchErr error) {
+	card.Status.ExecutionMode = agent.Spec.Execution.Mode
+	card.Status.SupportedInterfaces = nil
+	if service != nil {
+		for _, declared := range card.Spec.SupportedInterfaces {
+			card.Status.SupportedInterfaces = append(card.Status.SupportedInterfaces, a2a.AgentInterface{
+				URL: serviceURL(service) + declared.Path, ProtocolBinding: declared.ProtocolBinding, ProtocolVersion: declared.ProtocolVersion,
+			})
+		}
+	}
+	condition := metav1.Condition{Type: api.ConditionAvailable, ObservedGeneration: card.Generation, Status: metav1.ConditionFalse}
+	switch {
+	case service == nil && agent.Spec.Execution.Mode != api.ExecutionOnDemand:
+		condition.Reason, condition.Message = "ServiceUnavailable", "Waiting for a managed Service"
+	case fetchErr != nil:
+		condition.Reason, condition.Message = "DiscoveryFailed", "Could not refresh the last known AgentCard"
+	case currentAvailability(agent) == metav1.ConditionUnknown:
+		condition.Status = metav1.ConditionUnknown
+		condition.Reason, condition.Message = "AgentStatusPending", "Waiting for the current Agent generation"
+	default:
+		c := meta.FindStatusCondition(agent.Status.Conditions, api.ConditionAvailable)
+		condition.Status, condition.Reason = c.Status, c.Reason
+		condition.Message = "Agent availability is " + string(c.Status)
+	}
+	meta.SetStatusCondition(&card.Status.Conditions, condition)
+}
+
+func serviceURL(service *corev1.Service) string {
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local", service.Name, service.Namespace)
 }
 
 func matchesAgentService(agent *api.Agent, service *corev1.Service) bool {
@@ -120,40 +207,13 @@ func matchesAgentService(agent *api.Agent, service *corev1.Service) bool {
 		return false
 	}
 	port := spec.Ports[0]
-	return port.Name == httpPortName && port.Protocol == corev1.ProtocolTCP &&
-		port.Port == 80 && port.TargetPort == intstr.FromString(httpPortName)
+	return port.Name == httpPortName && port.Protocol == corev1.ProtocolTCP && port.Port == 80 && port.TargetPort == intstr.FromString(httpPortName)
 }
 
-// SetupWithManager watches both dependencies, including changes to Agent status.
+// All three objects have the same key. Watching card deletion also repairs drift.
 func (r *AgentCardReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	indexer := mgr.GetFieldIndexer()
-	indexAgent := func(obj client.Object) []string {
-		return []string{obj.(*api.AgentCard).Spec.AgentRef.Name}
-	}
-	if err := indexer.IndexField(context.Background(), &api.AgentCard{}, cardAgentIndex, indexAgent); err != nil {
-		return err
-	}
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&api.AgentCard{}).
-		Watches(&api.Agent{}, handler.EnqueueRequestsFromMapFunc(r.cardsForAgent)).
-		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.cardsForAgent)).
-		Named("agentcard").
-		Complete(r)
-}
-
-func (r *AgentCardReconciler) cardsForAgent(ctx context.Context, obj client.Object) []ctrl.Request {
-	var cards api.AgentCardList
-	namespace := client.InNamespace(obj.GetNamespace())
-	match := client.MatchingFields{cardAgentIndex: obj.GetName()}
-	if err := r.List(ctx, &cards, namespace, match); err != nil {
-		logf.FromContext(ctx).Error(err, "Could not list AgentCards", "agent", client.ObjectKeyFromObject(obj))
-		return nil
-	}
-
-	requests := make([]ctrl.Request, 0, len(cards.Items))
-	for i := range cards.Items {
-		key := client.ObjectKeyFromObject(&cards.Items[i])
-		requests = append(requests, ctrl.Request{NamespacedName: key})
-	}
-	return requests
+	return ctrl.NewControllerManagedBy(mgr).For(&api.Agent{}).
+		Watches(&api.AgentCard{}, &handler.EnqueueRequestForObject{}).
+		Watches(&corev1.Service{}, &handler.EnqueueRequestForObject{}).
+		Named("agentcard").Complete(r)
 }

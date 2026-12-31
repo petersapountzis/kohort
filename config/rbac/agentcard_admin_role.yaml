@@ -1,4 +1,4 @@
-# Grants full access to AgentCards.
+# Keep existing bindings read-only when upgrading to managed AgentCards.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -12,7 +12,9 @@ rules:
   resources:
   - agentcards
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
 - apiGroups:
   - agents.kohort.dev
   resources:
