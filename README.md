@@ -1,19 +1,25 @@
 # Kohort
 
-Deploy a kohort of agents to your Kubernetes cluster and manage their security
-policies in one place. Bring your own container images. Kohort runs each agent
-as a long-lived HTTP service with a stable in-cluster endpoint and a workspace
-per Pod. Use a shared security profile to control how your agents run and
-which destinations they can reach.
+Kohort is a declarative Kubernetes control plane for agentic workloads.
+Deploy a kohort of agents from your own container images. Keep an HTTP
+service running or start a Job for each request. Publish skills for discovery
+and share security policies across agents.
 
 [Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
 
 ## The API
 
-Kohort provides two namespaced resources in `agents.kohort.dev/v1alpha1`.
-An **Agent** runs a service. A **SecurityProfile** lets several Agents share
-container and egress settings. Editing a profile reconciles every Agent that
-references it.
+Kohort provides four namespaced resources in `agents.kohort.dev/v1alpha1`.
+
+| Resource | Purpose |
+| --- | --- |
+| [Agent](docs/api.md#agent) | Define the image, execution mode, runtime settings and optional discovery. |
+| [AgentCard](docs/api.md#agentcard) | Discover an Agent's skills, parameters and available interfaces. Kohort publishes the card. |
+| [AgentRun](docs/api.md#agentrun) | Invoke an on-demand Agent once and track its Job. |
+| [SecurityProfile](docs/api.md#securityprofile) | Share container and egress settings across Agents. |
+
+Try the [on-demand PR size check](examples/ondemand/README.md) to discover
+an Agent before it has a Pod, pass it a pull request ID and read the result.
 
 The following example uses Cilium. For a first run without Cilium, start with
 the [HTTP quickstart](docs/getting-started.md).
@@ -52,15 +58,14 @@ NetworkPolicy. Domain rules require [Cilium](https://cilium.io/) and
 
 ## What Kohort manages
 
-- **Workloads** — replicas, resource requests and limits, environment variables,
-  readiness and a ClusterIP Service.
+- **Workloads** — Deployments and ClusterIP Services for HTTP agents, or a
+  separate Job for each on-demand run.
 - **Storage** — a private `/workspace` per Pod, existing PVCs, and read-only
   ConfigMap and Secret mounts.
 - **Security** — non-root execution, a read-only root filesystem by default,
   opt-in ServiceAccount tokens, and inline or shared egress settings.
 
-The API is **v1alpha1**. Use trusted images. Sandbox isolation and
-[on-demand runs](docs/on-demand-proposal.md) are planned.
+The API is **v1alpha1**. Use trusted images. Workloads run as ordinary Kubernetes Pods.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Security and networking
 
-Use trusted workload images. Kohort runs long-lived Kubernetes Pods. A profile
+Use trusted workload images. Kohort runs Service and Job Pods. A profile
 can limit what those Pods do, but it does not provide a sandbox for untrusted code.
 
 ## Container defaults
@@ -36,6 +36,26 @@ token projection and rotation. The account's existing permissions still apply.
 Users who can create or edit Agents can select any ServiceAccount in the
 namespace unless admission policy restricts that choice. Only grant those
 permissions to users trusted to run workloads under those identities.
+
+## Run permissions
+
+Permission to create AgentRuns lets a caller invoke any OnDemand Agent in
+that namespace, including its configured ServiceAccount, mounts and credentials.
+Use namespace boundaries or admission controls to limit access. Keep write
+access to Jobs, policies, Agents and AgentCards restricted. The supplied
+AgentCard roles are read-only. Cluster administrators can still write cards.
+
+Treat parameters and defaults as public to readers of the corresponding
+resources. Values can also appear in Pod arguments and logs. Use Secret
+references or projected files for credentials. Avoid inserting caller inputs
+into shell scripts or code. Validate application-level values, especially
+flags, paths and repository identifiers, in the image.
+
+Each run has its own policy selector based on the run UID. Policies use
+the egress configuration captured at preparation time. Changing a profile
+affects future runs. Cancel active runs separately if their access must
+change. Policy verification checks Kubernetes objects and cannot attest
+to enforcement by the network plugin.
 
 ## Reusable security profiles
 

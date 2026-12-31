@@ -1,8 +1,9 @@
 # API reference
 
-Kohort serves two namespaced resources under `agents.kohort.dev/v1alpha1`.
-An `Agent` defines one HTTP service. A [SecurityProfile](#securityprofile)
-supplies reusable settings for any number of Agents in the same namespace.
+All four resources use `agents.kohort.dev/v1alpha1`. References stay in the
+same namespace. An [Agent](#agent) defines the workload. A [SecurityProfile](#securityprofile)
+can supply shared settings. Discover skills on a generated [AgentCard](#agentcard)
+and submit an [AgentRun](#agentrun) for a single on-demand invocation.
 
 ## Agent
 
@@ -24,8 +25,12 @@ credentials are required.
 
 | Field | Required | Default | Constraints |
 | --- | --- | --- | --- |
+| `spec.execution.mode` | No | `Service` | `Service` for HTTP, `OnDemand` for a finite Job per invocation |
+| `spec.discovery` | No | Off | Choose `static` or `protocol: A2A` for [discovery](#agentcard) |
+| `spec.parameters` | No | — | Up to 64 [typed inputs](on-demand.md#parameter-binding) for OnDemand |
+| `spec.runtime.args` | No | Image defaults | Ordered arguments passed to the image entrypoint |
 | `spec.runtime.image` | Yes | — | Nonempty string |
-| `spec.runtime.port` | No | 8080 | Integer from 1 to 65535 |
+| `spec.runtime.port` | No | 8080 | Service port on the container, 1 to 65535 |
 | `spec.runtime.env` | No | — | Kubernetes environment variables, including value references |
 | `spec.runtime.files` | No | — | Read-only ConfigMap and Secret directories, keyed by mount path |
 | `spec.runtime.envFrom` | No | — | Ordered ConfigMap and Secret sources |
@@ -38,13 +43,19 @@ credentials are required.
 | `spec.workspace.enabled` | No | `true` | Mount a private scratch directory at `/workspace` |
 | `spec.workspace.sizeLimit` | No | `1Gi` | Positive storage quantity per Pod |
 | `spec.persistentMounts` | No | — | Existing PVCs in the Agent namespace, keyed by mount path |
-| `spec.replicas` | No | 1 | Nonnegative integer |
+| `spec.replicas` | No | 1 | Nonnegative integer, ignored for OnDemand |
 
 Kohort manages requests and limits on the agent container. Omitting
-`resources` leaves both maps unset in the Deployment template. Namespace
+`resources` leaves both maps unset in the Pod template. Namespace
 `LimitRange` defaults can still apply when Kubernetes creates each Pod.
 See the [text-stats example](../examples/a2a/agent.yaml) for explicit CPU and
 memory settings.
+
+An OnDemand Agent needs an image that performs one task and exits. It has
+no Deployment or Service. Switching to OnDemand drains the previous Service
+workload. At zero replicas a Service Agent still has a Deployment and Service.
+
+### Service workloads
 
 Kohort uses Server-Side Apply to reconcile Deployments. Each entry in
 `env` must have a unique name. Kohort enforces the variables declared by
@@ -57,7 +68,7 @@ Changing a referenced ConfigMap or
 Secret does not trigger a rollout. Restart the Deployment to refresh environment
 variables in running workloads.
 
-Kohort creates a Deployment and a ClusterIP Service for each Agent.
+Kohort creates a Deployment and a ClusterIP Service for each Service Agent.
 It recreates either resource after deletion.
 Set the replica count, container image, and declared HTTP port on the Agent.
 Kohort restores these fields if they change directly on the Deployment.
@@ -130,7 +141,7 @@ a rollout when their data changes.
 
 ## In-cluster access
 
-Use the Agent name as the Service name. From the same namespace, clients
+In Service mode, use the Agent name as the Service name. From the same namespace, clients
 can reach the sample at `http://echo`. From another namespace, use
 `http://echo.default`. Use a DNS label for the Agent name, up to 63 characters
 and starting with a letter.
@@ -168,7 +179,10 @@ kubectl wait --for=condition=Ready agent/echo --timeout=120s
 ```
 
 Check that `status.observedGeneration` matches `metadata.generation` when
-inspecting a recent spec change. The controller reports four conditions.
+inspecting a recent spec change. For OnDemand, `Ready` and `Available` indicate registration
+for new runs. A missing profile or invalid template blocks registration.
+A registered Agent can still fail at execution time, for example if its image
+cannot be pulled. In Service mode the controller reports four conditions.
 
 | Condition | Meaning when true |
 | --- | --- |
@@ -187,6 +201,55 @@ profile can change a Deployment or network policy without changing that generati
 Check the Ready condition for `SecurityProfileUnavailable` or `EgressBlocked`
 and inspect the affected resources.
 
-The generated schemas for [Agent](../config/crd/bases/agents.kohort.dev_agents.yaml)
-and [SecurityProfile](../config/crd/bases/agents.kohort.dev_securityprofiles.yaml)
-contain the complete validation rules.
+## AgentCard
+
+Omit `spec.discovery` to keep an Agent out of the catalog. To publish all its
+skills on one same-name card, choose one source on the Agent.
+
+- [Static](../examples/ondemand/agent.yaml) uses `spec.discovery.static` with
+  `description` and a nonempty `skills` list. Every skill needs a unique `id`
+  and a `name`. This works without Pods. OnDemand supports only this source
+  and cannot advertise Service interfaces.
+- [Runtime](../examples/a2a/agent.yaml) sets `spec.discovery.protocol: A2A`.
+  Once a Service Agent is available, Kohort reads `/.well-known/agent-card.json`
+  from the owned ClusterIP. The manager needs network access to that IP.
+  It refreshes on reconciliation and every five minutes. A failed first fetch
+  leaves no card. A failed refresh retains known skills and marks the card
+  unavailable. Scaling to zero retains the last known skills.
+
+Service cards may advertise A2A 1.0 interfaces in preference order. Static
+interfaces declare `protocolBinding` (`JSONRPC`, `GRPC` or `HTTP+JSON`),
+`protocolVersion: "1.0"` and a `path` (default `/`). Include the agent `version`,
+`defaultInputModes` and `defaultOutputModes`. Runtime interfaces must point to
+the managed Service at `http://<agent>.<namespace>.svc.cluster.local`.
+Kohort reports resolved URLs in `status.supportedInterfaces`.
+
+`spec.agentRef.name` identifies the Agent. `spec.parameters` publishes its
+input contract, including defaults. Check `status.executionMode` and the
+`Available` condition before invoking. Catalog visibility grants no permissions.
+
+Kohort owns the card, repairs changes and removes it when discovery is disabled.
+Edit the Agent to change its card. The supplied card roles are read-only.
+When upgrading from manual cards, move the definition to the Agent and remove
+the old card after checking its ownership. The controller refuses to overwrite
+a card owned outside that Agent. Review custom RBAC bindings separately.
+
+## AgentRun
+
+[Run an Agent](on-demand.md) by creating a new immutable request. The target
+is an OnDemand Agent in the same namespace. Discovery is optional.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `spec.agentRef.name` | Required | Registered Agent to run |
+| `spec.parameters` | Empty | Up to 64 non-secret string, integer or boolean inputs |
+| `spec.timeoutSeconds` | 600 | Job active deadline from 1 to 86400 seconds |
+| `spec.ttlSecondsAfterFinished` | 300 | Retain the Job and policies for 0 to 604800 seconds after completion |
+
+`status.phase` is `Pending`, `Running`, `Succeeded` or `Failed`. Inspect
+`reason` and `message` for details. The status records the Agent UID and
+generation, Job name and UID, and available start and finish times.
+The run record remains until deleted.
+
+See the [generated schemas](../config/crd/bases/) for admission rules.
+The controller also checks templates, parameter types and workload readiness.

@@ -48,8 +48,12 @@ is `Words: 2. Characters: 12.`
 
 The [sample](a2a/agent.yaml) uses the name `text-stats`, namespace
 `default` and cluster domain `cluster.local`. The Dockerfile sets `A2A_URL`
-to match these settings. The example client handles discovery. The operator
-manages the Deployment and Service without fetching Agent Cards.
+to match these settings. The client and the controller both
+read the runtime card. A manager running inside the cluster can reach the
+ClusterIP and publish `agentcard/text-stats`. A manager running on a host
+without a route to the Service network will retry discovery. The in-Pod
+check still works. Use [static discovery](../docs/api.md#agentcard) to
+publish a card without a live fetch.
 
 ## Domain egress
 
