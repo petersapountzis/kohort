@@ -17,6 +17,7 @@ rules:
 - apiGroups:
   - agents.kohort.dev
   resources:
+  - agentcards
   - agents
   - securityprofiles
   verbs:
@@ -26,15 +27,16 @@ rules:
 - apiGroups:
   - agents.kohort.dev
   resources:
-  - agents/finalizers
+  - agentcards/status
+  - agents/status
   verbs:
+  - get
   - update
 - apiGroups:
   - agents.kohort.dev
   resources:
-  - agents/status
+  - agents/finalizers
   verbs:
-  - get
   - update
 - apiGroups:
   - apps
