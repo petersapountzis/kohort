@@ -15,6 +15,9 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .status.executionMode
+      name: Mode
+      type: string
     - jsonPath: .status.conditions[?(@.type=='Available')].status
       name: Available
       type: string
@@ -30,8 +33,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: AgentCard is a catalog entry. It makes no claim about the Agent's
-          availability.
+        description: AgentCard is a controller-managed projection of one discoverable
+          Agent.
         properties:
           apiVersion:
             description: |-
@@ -96,6 +99,39 @@ spec:
                 description: Description summarizes when to use this Agent.
                 minLength: 1
                 type: string
+              parameters:
+                description: Parameters is copied from the Agent. Runtime bindings
+                  remain private.
+                items:
+                  description: Parameter describes one scalar accepted by the runtime
+                    template.
+                  properties:
+                    default:
+                      description: Default is published on the AgentCard. It must
+                        match Type.
+                      x-kubernetes-preserve-unknown-fields: true
+                    description:
+                      type: string
+                    name:
+                      maxLength: 64
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                    required:
+                      type: boolean
+                    type:
+                      enum:
+                      - string
+                      - integer
+                      - boolean
+                      type: string
+                  required:
+                  - name
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               skills:
                 description: Skills lists the capabilities callers can discover by
                   ID.
@@ -243,6 +279,13 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              executionMode:
+                description: ExecutionMode identifies the invocation model of the
+                  referenced Agent.
+                enum:
+                - Service
+                - OnDemand
+                type: string
               supportedInterfaces:
                 description: SupportedInterfaces contains the resolved Service URLs
                   in preference order.
@@ -278,6 +321,9 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: an AgentCard must have the same name as its Agent
+          rule: self.metadata.name == self.spec.agentRef.name
     served: true
     storage: true
     subresources:

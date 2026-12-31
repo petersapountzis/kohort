@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -11,11 +12,25 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.persistentMounts) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.persistentMounts.all(m, m.mountPath != '/workspace')",message="disable the scratch workspace before mounting a claim at /workspace"
 // +kubebuilder:validation:XValidation:rule="!has(self.runtime.files) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.runtime.files.all(f, f.mountPath != '/workspace')",message="disable the scratch workspace before mounting files at /workspace"
 // +kubebuilder:validation:XValidation:rule="!has(self.security) || !has(self.securityProfileRef)",message="choose either security or securityProfileRef"
+// +kubebuilder:validation:XValidation:rule="self.execution.mode != 'OnDemand' || !has(self.discovery) || (has(self.discovery.static) && !has(self.discovery.static.supportedInterfaces))",message="OnDemand discovery requires static skills without service interfaces"
+// +kubebuilder:validation:XValidation:rule="!has(self.parameters) || self.execution.mode == 'OnDemand'",message="parameters require OnDemand execution"
 type AgentSpec struct {
+	// Parameters declares public, non-secret inputs to an OnDemand execution.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=64
+	Parameters []Parameter `json:"parameters,omitempty"`
+
 	// +required
 	Runtime AgentRuntime `json:"runtime"`
 
-	// Discovery opts this Agent into runtime discovery. Static AgentCards are independent.
+	// Execution selects the lifecycle of this Agent. Existing Agents remain Services.
+	// +optional
+	// +kubebuilder:default={mode:Service}
+	Execution ExecutionSpec `json:"execution,omitzero"`
+
+	// Discovery publishes one namespaced AgentCard with this Agent's name.
 	// +optional
 	Discovery *DiscoverySpec `json:"discovery,omitempty"`
 
@@ -51,19 +66,58 @@ type AgentSpec struct {
 	// +optional
 	PersistentMounts []PersistentMount `json:"persistentMounts,omitempty"`
 
-	// Replicas defaults to one. An explicit zero requests a paused workload.
+	// Replicas sets Service capacity. Zero pauses a Service. Ignored for OnDemand.
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
 }
 
-// DiscoverySpec describes how to discover the capabilities of a running Agent.
-type DiscoverySpec struct {
-	// Protocol identifies the discovery protocol. A2A uses the runtime's Agent Card.
-	// +kubebuilder:validation:Enum=A2A
+// Parameter describes one scalar accepted by the runtime template.
+type Parameter struct {
 	// +required
-	Protocol string `json:"protocol"`
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	Name string `json:"name"`
+	// +required
+	// +kubebuilder:validation:Enum=string;integer;boolean
+	Type string `json:"type"`
+	// +optional
+	Description string `json:"description,omitempty"`
+	// +optional
+	Required bool `json:"required,omitempty"`
+	// Default is published on the AgentCard. It must match Type.
+	// +optional
+	Default *apiextensionsv1.JSON `json:"default,omitempty"`
+}
+
+// ExecutionMode determines whether Kohort maintains a service or waits for runs.
+// +kubebuilder:validation:Enum=Service;OnDemand
+type ExecutionMode string
+
+const (
+	ExecutionService  ExecutionMode = "Service"
+	ExecutionOnDemand ExecutionMode = "OnDemand"
+)
+
+// ExecutionSpec selects how Kohort provisions compute.
+type ExecutionSpec struct {
+	// +optional
+	// +kubebuilder:default=Service
+	Mode ExecutionMode `json:"mode,omitempty"`
+}
+
+// DiscoverySpec selects exactly one source for the Agent's catalog entry.
+// +kubebuilder:validation:XValidation:rule="has(self.protocol) != has(self.static)",message="choose either protocol or static discovery"
+type DiscoverySpec struct {
+	// Protocol discovers a card from the managed Service.
+	// +kubebuilder:validation:Enum=A2A
+	// +optional
+	Protocol string `json:"protocol,omitempty"`
+
+	// Static declares the complete catalog entry without querying a runtime.
+	// +optional
+	Static *CardDefinition `json:"static,omitempty"`
 }
 
 // SecuritySpec configures the agent container and its Pod's outbound traffic.
@@ -231,6 +285,11 @@ type AgentRuntime struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port *int32 `json:"port,omitempty"`
+
+	// Args overrides the image arguments. OnDemand supports ${name} placeholders.
+	// +optional
+	// +listType=atomic
+	Args []string `json:"args,omitempty"`
 
 	// Env contains individually managed variables with unique names.
 	// +listType=map

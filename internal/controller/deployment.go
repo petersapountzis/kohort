@@ -186,6 +186,10 @@ func agentContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApp
 
 func workloadContainer(runtime agentsv1alpha1.AgentRuntime) *coreapply.ContainerApplyConfiguration {
 	container := coreapply.Container().WithName("agent").WithImage(runtime.Image)
+	if len(runtime.Args) > 0 {
+		container.WithArgs(runtime.Args...)
+	}
+
 	if r := runtime.Resources; r != nil {
 		resources := coreapply.ResourceRequirements()
 		if r.Requests != nil {

@@ -36,9 +36,9 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/status,verbs=get;update
 // +kubebuilder:rbac:groups=agents.kohort.dev,resources=agents/finalizers,verbs=update
 
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;delete
 
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete
 
@@ -55,6 +55,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	if !agent.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
+	}
+
+	if agent.Spec.Execution.Mode == agentsv1alpha1.ExecutionOnDemand {
+		return r.registerOnDemand(ctx, &agent)
 	}
 
 	replicas := ptr.Deref(agent.Spec.Replicas, 1)

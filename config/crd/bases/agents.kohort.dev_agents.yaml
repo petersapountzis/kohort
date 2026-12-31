@@ -69,18 +69,189 @@ spec:
                   in workload Pods.
                 type: boolean
               discovery:
-                description: Discovery opts this Agent into runtime discovery. Static
-                  AgentCards are independent.
+                description: Discovery publishes one namespaced AgentCard with this
+                  Agent's name.
                 properties:
                   protocol:
-                    description: Protocol identifies the discovery protocol. A2A uses
-                      the runtime's Agent Card.
+                    description: Protocol discovers a card from the managed Service.
                     enum:
                     - A2A
                     type: string
-                required:
-                - protocol
+                  static:
+                    description: Static declares the complete catalog entry without
+                      querying a runtime.
+                    properties:
+                      capabilities:
+                        description: Capabilities describes optional A2A features
+                          supported by the runtime.
+                        properties:
+                          pushNotifications:
+                            description: PushNotifications indicates support for asynchronous
+                              task notifications.
+                            type: boolean
+                          streaming:
+                            description: Streaming indicates support for streaming
+                              task updates.
+                            type: boolean
+                        type: object
+                      defaultInputModes:
+                        description: DefaultInputModes lists media types accepted
+                          by the agent.
+                        items:
+                          minLength: 1
+                          type: string
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                      defaultOutputModes:
+                        description: DefaultOutputModes lists media types returned
+                          by the agent.
+                        items:
+                          minLength: 1
+                          type: string
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                      description:
+                        description: Description summarizes when to use this Agent.
+                        minLength: 1
+                        type: string
+                      skills:
+                        description: Skills lists the capabilities callers can discover
+                          by ID.
+                        items:
+                          description: AgentSkill describes one capability advertised
+                            by an Agent.
+                          properties:
+                            description:
+                              description: Description explains what the skill does.
+                              type: string
+                            id:
+                              description: ID identifies the skill within this card.
+                              minLength: 1
+                              type: string
+                            name:
+                              description: Name is the human-readable name of the
+                                skill.
+                              minLength: 1
+                              type: string
+                            tags:
+                              description: Tags are keywords for finding the skill.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: set
+                          required:
+                          - id
+                          - name
+                          type: object
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - id
+                        x-kubernetes-list-type: map
+                      supportedInterfaces:
+                        description: |-
+                          SupportedInterfaces declares A2A endpoints in preference order.
+                          Omit for a catalog entry without a callable A2A interface.
+                        items:
+                          description: AgentInterfaceSpec describes an A2A interface
+                            on the referenced Agent's Service.
+                          properties:
+                            path:
+                              default: /
+                              description: Path is the invocation path on the Service,
+                                excluding the host, query and fragment.
+                              pattern: ^/([a-zA-Z0-9_~-][a-zA-Z0-9._~-]*/)*([a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)?$
+                              type: string
+                            protocolBinding:
+                              description: ProtocolBinding selects the transport used
+                                for A2A requests.
+                              enum:
+                              - JSONRPC
+                              - GRPC
+                              - HTTP+JSON
+                              type: string
+                            protocolVersion:
+                              description: ProtocolVersion is the A2A version spoken
+                                at this path.
+                              enum:
+                              - "1.0"
+                              type: string
+                          required:
+                          - protocolBinding
+                          - protocolVersion
+                          type: object
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      version:
+                        description: Version identifies the agent release, independently
+                          of the A2A protocol version.
+                        minLength: 1
+                        type: string
+                    required:
+                    - description
+                    - skills
+                    type: object
+                    x-kubernetes-validations:
+                    - message: A2A interfaces require version, defaultInputModes and
+                        defaultOutputModes
+                      rule: '!has(self.supportedInterfaces) || (has(self.version)
+                        && has(self.defaultInputModes) && has(self.defaultOutputModes))'
                 type: object
+                x-kubernetes-validations:
+                - message: choose either protocol or static discovery
+                  rule: has(self.protocol) != has(self.static)
+              execution:
+                default:
+                  mode: Service
+                description: Execution selects the lifecycle of this Agent. Existing
+                  Agents remain Services.
+                properties:
+                  mode:
+                    default: Service
+                    description: ExecutionMode determines whether Kohort maintains
+                      a service or waits for runs.
+                    enum:
+                    - Service
+                    - OnDemand
+                    type: string
+                type: object
+              parameters:
+                description: Parameters declares public, non-secret inputs to an OnDemand
+                  execution.
+                items:
+                  description: Parameter describes one scalar accepted by the runtime
+                    template.
+                  properties:
+                    default:
+                      description: Default is published on the AgentCard. It must
+                        match Type.
+                      x-kubernetes-preserve-unknown-fields: true
+                    description:
+                      type: string
+                    name:
+                      maxLength: 64
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                    required:
+                      type: boolean
+                    type:
+                      enum:
+                      - string
+                      - integer
+                      - boolean
+                      type: string
+                  required:
+                  - name
+                  - type
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               persistentMounts:
                 description: PersistentMounts attach existing claims independently
                   of the scratch workspace.
@@ -113,14 +284,21 @@ spec:
                 x-kubernetes-list-type: map
               replicas:
                 default: 1
-                description: Replicas defaults to one. An explicit zero requests a
-                  paused workload.
+                description: Replicas sets Service capacity. Zero pauses a Service.
+                  Ignored for OnDemand.
                 format: int32
                 minimum: 0
                 type: integer
               runtime:
                 description: AgentRuntime defines how an agent is executed.
                 properties:
+                  args:
+                    description: Args overrides the image arguments. OnDemand supports
+                      ${name} placeholders.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
                   env:
                     description: Env contains individually managed variables with
                       unique names.
@@ -587,6 +765,11 @@ spec:
                 != ''/workspace'')'
             - message: choose either security or securityProfileRef
               rule: '!has(self.security) || !has(self.securityProfileRef)'
+            - message: OnDemand discovery requires static skills without service interfaces
+              rule: self.execution.mode != 'OnDemand' || !has(self.discovery) || (has(self.discovery.static)
+                && !has(self.discovery.static.supportedInterfaces))
+            - message: parameters require OnDemand execution
+              rule: '!has(self.parameters) || self.execution.mode == ''OnDemand'''
           status:
             description: status defines the observed state of Agent
             properties:

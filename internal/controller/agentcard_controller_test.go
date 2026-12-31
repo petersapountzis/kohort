@@ -20,7 +20,7 @@ import (
 )
 
 var _ = Describe("AgentCard controller", func() {
-	It("follows a referenced Agent and its Service independently of the card name", func() {
+	It("follows a referenced Agent and its Service through the canonical card name", func() {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "cards-"}}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, ns)).To(Succeed()) })
@@ -43,15 +43,15 @@ var _ = Describe("AgentCard controller", func() {
 			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/counter:v1"}},
 		}
 		card := &api.AgentCard{
-			ObjectMeta: metav1.ObjectMeta{Name: "published", Namespace: ns.Name},
+			ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: ns.Name},
 			Spec: api.AgentCardSpec{
-				AgentRef: api.AgentReference{Name: agent.Name}, Description: "Analyze a text document.", Version: "1",
-				Skills:            []api.AgentSkill{{ID: "word-count", Name: "Count words"}},
-				DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"},
-				SupportedInterfaces: []api.AgentInterfaceSpec{
-					{ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version, Path: "/a2a"},
-					{ProtocolBinding: a2a.TransportProtocolHTTPJSON, ProtocolVersion: a2a.Version, Path: "/v1"},
-				},
+				AgentRef: api.AgentReference{Name: agent.Name}, CardDefinition: api.CardDefinition{Description: "Analyze a text document.", Version: "1",
+					Skills:            []api.AgentSkill{{ID: "word-count", Name: "Count words"}},
+					DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"},
+					SupportedInterfaces: []api.AgentInterfaceSpec{
+						{ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version, Path: "/a2a"},
+						{ProtocolBinding: a2a.TransportProtocolHTTPJSON, ProtocolVersion: a2a.Version, Path: "/v1"},
+					}},
 			},
 		}
 		Expect(k8sClient.Create(ctx, card)).To(Succeed())

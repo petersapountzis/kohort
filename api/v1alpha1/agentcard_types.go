@@ -7,12 +7,23 @@ import (
 )
 
 // AgentCardSpec advertises the skills of an Agent, even when it has no running Pods.
-// +kubebuilder:validation:XValidation:rule="!has(self.supportedInterfaces) || (has(self.version) && has(self.defaultInputModes) && has(self.defaultOutputModes))",message="A2A interfaces require version, defaultInputModes and defaultOutputModes"
 type AgentCardSpec struct {
+	// Parameters is copied from the Agent. Runtime bindings remain private.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Parameters []Parameter `json:"parameters,omitempty"`
+
 	// AgentRef selects the Agent in this card's namespace.
 	// +required
 	AgentRef AgentReference `json:"agentRef"`
 
+	CardDefinition `json:",inline"`
+}
+
+// CardDefinition holds all advertised skills and optional invocation interfaces.
+// +kubebuilder:validation:XValidation:rule="!has(self.supportedInterfaces) || (has(self.version) && has(self.defaultInputModes) && has(self.defaultOutputModes))",message="A2A interfaces require version, defaultInputModes and defaultOutputModes"
+type CardDefinition struct {
 	// Description summarizes when to use this Agent.
 	// +required
 	// +kubebuilder:validation:MinLength=1
@@ -117,6 +128,10 @@ type AgentSkill struct {
 
 // AgentCardStatus describes the in-cluster endpoints resolved for this card.
 type AgentCardStatus struct {
+	// ExecutionMode identifies the invocation model of the referenced Agent.
+	// +optional
+	ExecutionMode ExecutionMode `json:"executionMode,omitempty"`
+
 	// SupportedInterfaces contains the resolved Service URLs in preference order.
 	// +optional
 	// +listType=atomic
@@ -131,12 +146,14 @@ type AgentCardStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == self.spec.agentRef.name",message="an AgentCard must have the same name as its Agent"
+// +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=".status.executionMode"
 // +kubebuilder:printcolumn:name="Available",type=string,JSONPath=".status.conditions[?(@.type=='Available')].status"
 // +kubebuilder:printcolumn:name="Agent",type=string,JSONPath=".spec.agentRef.name"
 // +kubebuilder:printcolumn:name="Description",type=string,JSONPath=".spec.description"
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"
 
-// AgentCard is a catalog entry. It makes no claim about the Agent's availability.
+// AgentCard is a controller-managed projection of one discoverable Agent.
 type AgentCard struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitzero"`

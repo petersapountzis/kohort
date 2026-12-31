@@ -25,14 +25,14 @@ var _ = Describe("AgentCard API", func() {
 
 	BeforeEach(func() {
 		card = &api.AgentCard{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "card-", Namespace: metav1.NamespaceDefault},
+			ObjectMeta: metav1.ObjectMeta{Name: "text-stats", Namespace: metav1.NamespaceDefault},
 			Spec: api.AgentCardSpec{
-				AgentRef:    api.AgentReference{Name: "text-stats"},
-				Description: "Measure a text document.",
-				Skills: []api.AgentSkill{
-					{ID: "count", Name: "Count words", Tags: []string{"text", "words"}},
-					{ID: "length", Name: "Count characters"},
-				},
+				AgentRef: api.AgentReference{Name: "text-stats"},
+				CardDefinition: api.CardDefinition{Description: "Measure a text document.",
+					Skills: []api.AgentSkill{
+						{ID: "count", Name: "Count words", Tags: []string{"text", "words"}},
+						{ID: "length", Name: "Count characters"},
+					}},
 			},
 		}
 	})
@@ -47,6 +47,7 @@ var _ = Describe("AgentCard API", func() {
 		}
 		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, agent)).To(Succeed()) })
+		card.Name = agent.Name
 		card.Spec.AgentRef.Name = agent.Name
 		want := card.DeepCopy().Spec
 		Expect(k8sClient.Create(ctx, card)).To(Succeed())
@@ -131,6 +132,11 @@ var _ = Describe("AgentCard API", func() {
 				Expect(errors.IsInvalid(k8sClient.Create(ctx, card))).To(BeTrue(), path)
 			}
 		})
+	})
+
+	It("rejects a second name for the same Agent", func() {
+		card.Name = "another-name"
+		Expect(errors.IsInvalid(k8sClient.Create(ctx, card))).To(BeTrue())
 	})
 
 	It("rejects references that cannot name a local Agent", func() {
