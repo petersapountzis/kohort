@@ -39,7 +39,7 @@ permissions to users trusted to run workloads under those identities.
 
 ## Run permissions
 
-Permission to create AgentRuns lets a caller invoke any OnDemand Agent in
+By default, permission to create AgentRuns lets a caller invoke any OnDemand Agent in
 that namespace, including its configured ServiceAccount, mounts and credentials.
 Use namespace boundaries or admission controls to limit access. Keep write
 access to Jobs, policies, Agents and AgentCards restricted. The supplied
@@ -56,6 +56,38 @@ the egress configuration captured at preparation time. Changing a profile
 affects future runs. Cancel active runs separately if their access must
 change. Policy verification checks Kubernetes objects and cannot attest
 to enforcement by the network plugin.
+
+### Require permission for a specific Agent
+
+By default, permission to create AgentRuns covers every OnDemand Agent in
+the namespace. To restrict direct submissions, install the optional
+[admission policy and binding](../config/admission/agentrun-invoke.yaml)
+on a cluster supporting `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy.
+This is separate from the default manager installation.
+
+First grant the submitter `create` on `agentruns` and the custom verb `invoke`
+on the intended Agent names. A Role can express the latter with this rule.
+
+```yaml
+- apiGroups: ["agents.kohort.dev"]
+  resources: ["agents"]
+  resourceNames: ["reviewer"]
+  verbs: ["invoke"]
+```
+
+Review existing submitters and wildcard grants before enabling enforcement.
+The API server checks `spec.agentRef.name` at creation. The run spec is
+immutable. Controller status updates and existing runs are unaffected.
+
+```sh
+kubectl apply -f config/admission/agentrun-invoke.yaml
+kubectl label namespace engineering agents.kohort.dev/invocation-policy=enforced
+```
+
+Restrict writes to namespace labels and the policy. Test with the actual
+submitter after RBAC and admission caches have synchronized. A server-side
+dry run against a disallowed Agent must fail. To disable this check for the
+namespace, remove the `agents.kohort.dev/invocation-policy` label.
 
 ## Reusable security profiles
 
