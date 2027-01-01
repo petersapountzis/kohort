@@ -14,6 +14,7 @@ import (
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	sandboxv1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -52,14 +53,15 @@ var _ = BeforeSuite(func() {
 	// +kubebuilder:scaffold:scheme
 
 	Expect(ciliumv2.AddToScheme(scheme.Scheme)).To(Succeed())
-	// Exercise the exact CRD shipped by the pinned module without installing it in user clusters.
-	module, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/cilium/cilium").Output()
-	Expect(err).NotTo(HaveOccurred())
-	cnp := filepath.Join(strings.TrimSpace(string(module)), "pkg/k8s/apis/cilium.io/client/crds/v2/ciliumnetworkpolicies.yaml")
+	Expect(sandboxv1.AddToScheme(scheme.Scheme)).To(Succeed())
 
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases"), cnp},
+		CRDDirectoryPaths: []string{
+			filepath.Join("..", "..", "config", "crd", "bases"),
+			moduleCRD("github.com/cilium/cilium", "pkg/k8s/apis/cilium.io/client/crds/v2/ciliumnetworkpolicies.yaml"),
+			moduleCRD("sigs.k8s.io/agent-sandbox", "k8s/crds/agents.x-k8s.io_sandboxes.yaml"),
+		},
 		ErrorIfCRDPathMissing: true,
 	}
 
@@ -106,4 +108,12 @@ func getFirstFoundEnvTestBinaryDir() string {
 		}
 	}
 	return ""
+}
+
+// Use the CRDs shipped by the exact versions of the optional APIs we compile against.
+func moduleCRD(module, path string) string {
+	GinkgoHelper()
+	dir, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", module).Output()
+	Expect(err).NotTo(HaveOccurred())
+	return filepath.Join(strings.TrimSpace(string(dir)), path)
 }
