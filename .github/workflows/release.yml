@@ -1,0 +1,71 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4
+        with:
+          version: v3.18.6
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Check release coordinates and package charts
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          test "$GITHUB_REPOSITORY" = petersapountzis/kohort
+          for chart in charts/kohort charts/kohort-gateway; do
+            grep -Fx "version: $version" "$chart/Chart.yaml"
+            grep -Fx "appVersion: \"$version\"" "$chart/Chart.yaml"
+            grep -Fx "  tag: \"$version\"" "$chart/values.yaml"
+          done
+          helm lint --strict charts/kohort
+          helm lint --strict charts/kohort-gateway --set targetNamespace=engineering
+          helm package charts/kohort charts/kohort-gateway
+          sha256sum ./*.tgz > SHA256SUMS
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish Linux amd64 and arm64 images
+        run: |
+          for image in controller gateway; do
+            component=$image
+            if [[ $component == controller ]]; then component=manager; fi
+            ref="ghcr.io/$GITHUB_REPOSITORY/$image:${GITHUB_REF_NAME#v}"
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              --build-arg COMPONENT="$component" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$ref" --push .
+            docker buildx imagetools inspect "$ref" --raw | jq -e \
+              '[.manifests[].platform | select(.os == "linux").architecture] | sort == ["amd64","arm64"]'
+          done
+      - name: Publish and verify OCI charts
+        run: |
+          for name in kohort kohort-gateway; do
+            file="$name-${GITHUB_REF_NAME#v}.tgz"
+            registry="oci://ghcr.io/$GITHUB_REPOSITORY/charts"
+            helm push "$file" "$registry"
+            helm pull "$registry/$name" --version "${GITHUB_REF_NAME#v}" --destination "$RUNNER_TEMP"
+            cmp "$file" "$RUNNER_TEMP/$file"
+          done
+      - name: Attach archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*.tgz SHA256SUMS

@@ -1,6 +1,6 @@
 image:
-  repository: kohort-controller
-  tag: dev
+  repository: ghcr.io/petersapountzis/kohort/controller
+  tag: "0.1.0-alpha.1"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 replicaCount: 1
