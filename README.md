@@ -1,43 +1,67 @@
 # Kohort
 
-**Run agents on Kubernetes and let them find and call each other.**
+Kohort is a Kubernetes operator for deploying, discovering and invoking
+containerized agents. Define an agent once, publish its skills and use
+Kubernetes RBAC to control which workloads can invoke it through the gateway.
 
-Bring a container image built with your preferred language or framework.
-Kohort can keep it running as an HTTP service or start a fresh Kubernetes
-Job for each request. You decide who can call it and what it can access.
+[Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway](docs/gateway.md) · [Security](docs/security.md) · [Examples](examples/README.md)
 
-[Quickstart](docs/getting-started.md) · [Examples](examples/README.md) · [API reference](docs/api.md) · [Releases](https://github.com/petersapountzis/kohort/releases)
+## Execution and discovery
 
-## How it works
+An `Agent` defines a container image, execution mode, storage and security
+settings. Kohort reconciles the workload and publishes its status through
+the Kubernetes API.
 
-Imagine a coding assistant that needs to check the size of a pull request.
-Your team already has a script for that. Package it in a container and
-register it with Kohort as an on-demand agent.
+| Execution mode | Workload | Discovery |
+| --- | --- | --- |
+| `Service` | A Deployment behind a ClusterIP Service for persistent HTTP traffic | Static skills or a runtime A2A Agent Card |
+| [`OnDemand`](docs/on-demand.md) | A fresh Job for each `AgentRun`, with status tracked through completion | Static skills remain discoverable with zero running Pods |
 
-1. **Find a reviewer.** The assistant searches for the `check-pr-size` skill
-   through the optional MCP gateway. The reviewer is discoverable even
-   when it has no running Pods.
-2. **Ask for a check.** The assistant supplies a pull request ID. The gateway
-   checks its permissions and validates the inputs. The assistant needs
-   no direct access to the Kubernetes API.
-3. **Run once.** Kohort starts a Job and tracks it to completion. The gateway
-   returns a run ID. Use `kubectl` to check the outcome and read the logs.
+When discovery is enabled, Kohort publishes a namespaced
+[`AgentCard`](docs/api.md#agentcard). For [Agent2Agent (A2A) services](examples/a2a/agent.yaml),
+the controller reads `/.well-known/agent-card.json` and refreshes the
+advertised skills and interfaces as the service changes.
 
-The reviewer can be a simple script. It needs neither a language model
-nor its own MCP server. [Try the two-agent example](examples/gateway/README.md).
+## Gateway and invocation RBAC
 
-## What you control
+The optional [MCP and HTTP gateway](docs/gateway.md) serves one namespace.
+Clients can search by skill, inspect input parameters and invoke on-demand
+agents without direct Kubernetes API access. The gateway returns a run ID
+for asynchronous execution. A2A clients call Service agents directly at
+their advertised endpoints.
 
-| You choose | Kohort handles |
-| --- | --- |
-| How an agent runs | Keep an HTTP service available or launch a separate [on-demand run](docs/on-demand.md) for each request. |
-| How callers find it | Publish skills and accepted inputs in a catalog. Callers can search through [MCP or HTTP](docs/gateway.md) and invoke on-demand agents. |
-| Who can use it | Grant a caller permission to invoke specific agents through the gateway using Kubernetes roles. |
-| What it can access | Mount secrets and workspaces, share [security policies](docs/security.md) and restrict outbound traffic on supported clusters. |
+The gateway authenticates callers with short-lived ServiceAccount tokens.
+It filters discovery results by the caller’s `invoke` permission and checks
+that permission again on each request. This Kubernetes Role rule grants
+invocation of a single agent named `reviewer`.
 
-Agents run as non-root by default. Use trusted images. For additional isolation,
-the published alpha supports [sandboxed HTTP services](docs/sandboxes.md)
-on clusters with Kubernetes Agent Sandbox and a suitable runtime.
+```yaml
+rules:
+  - apiGroups: ["agents.kohort.dev"]
+    resources: ["agents"]
+    resourceNames: ["reviewer"]
+    verbs: ["invoke"]
+```
+
+For direct Kubernetes submissions, enable the optional
+[admission policy](docs/security.md#require-permission-for-a-specific-agent).
+By default, permission to create `AgentRun` resources covers every on-demand
+agent in the namespace.
+
+## Security policies and isolation
+
+- **Container policies.** Apply settings per agent or share a
+  [`SecurityProfile`](docs/api.md#securityprofile) across a namespace.
+  Agents run as non-root with a read-only root filesystem by default.
+- **Network egress.** Deny outbound traffic or allow specific CIDRs and TCP
+  ports using Kubernetes NetworkPolicy. Domain allowlists with TLS server
+  name checks require [Cilium](docs/security.md#egress-enforcement).
+- **Workspaces and credentials.** Give each Pod a private workspace or mount
+  an existing persistent volume. Mount Secrets and ConfigMaps read-only
+  and opt in to ServiceAccount tokens when needed.
+- **Sandbox isolation.** The published `v0.1.0-alpha.1` release supports
+  [Kubernetes Agent Sandbox](docs/sandboxes.md) for Service replicas.
+  Isolation depends on the runtime configured by the cluster administrator.
 
 ## Install on Kubernetes
 
