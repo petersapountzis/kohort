@@ -5,22 +5,17 @@ the four Kohort CRDs, controller permissions, leader election and probes.
 It does not install Cilium, Agent Sandbox, admission policies or a gateway.
 Use trusted workloads and restrict who can create Agents and AgentRuns.
 
-From the repository root, with Docker, kind, kubectl and Helm 3.18+,
-target an existing disposable kind cluster named kohort-kind.
+Install with Helm 3.18+ and a Kubernetes context with cluster administration permissions.
 
 ```sh
-export KUBECONFIG="$HOME/.kube/kohort-kind"
-kubectl config current-context  # expect kind-kohort-kind
-docker build -t kohort-controller:dev .
-kind load docker-image kohort-controller:dev --name kohort-kind
-helm upgrade --install kohort charts/kohort -n kohort-system --create-namespace --wait
+chart=oci://ghcr.io/petersapountzis/kohort/charts/kohort
+version=0.1.0-alpha.1
+helm upgrade --install kohort "$chart" --version "$version" -n kohort-system --create-namespace --wait
 kubectl -n kohort-system rollout status deployment/kohort-controller
 ```
 
-For a registry deployment, push the image first and set `image.repository`
-and `image.tag` to its immutable release coordinates. The default image
-is for local builds. Use a new tag on each update to roll the Deployment.
-Configure `imagePullSecrets`, `resources`, `replicaCount`, `nodeSelector`,
+The default image is published for Linux amd64 and arm64. For a private mirror
+set `image.repository` and `image.tag`. Configure `imagePullSecrets`, `resources`, `replicaCount`, `nodeSelector`,
 `affinity` and `tolerations` in a values file.
 
 Leave `networkPolicyEnabled` false unless the cluster enforces NetworkPolicy.
@@ -34,8 +29,8 @@ alone. Review schema changes and back up resources before upgrading.
 Use the same chart version for both steps and include your image overrides.
 
 ```sh
-helm show crds charts/kohort | kubectl apply --server-side -f -
-helm upgrade kohort charts/kohort -n kohort-system --wait
+helm show crds "$chart" --version "$version" | kubectl apply --server-side -f -
+helm upgrade kohort "$chart" --version "$version" -n kohort-system --wait
 ```
 
 Remove gateways and retire managed resources while the controller is still

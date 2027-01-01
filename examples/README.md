@@ -1,7 +1,7 @@
 # Examples
 
 Run commands from the repository root. The HTTP and A2A examples use the
-[local kind setup](../docs/getting-started.md). The domain example requires
+[local kind setup](../docs/local-development.md). The domain example requires
 a separate cluster with Cilium configured for DNS and TLS policy enforcement.
 
 ## HTTP echo
