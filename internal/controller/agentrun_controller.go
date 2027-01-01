@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	sandboxv1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -42,8 +43,8 @@ const (
 	releasedKey        = "agents.kohort.dev/released"
 )
 
-// Reconcile records the Job identity before allowing any execution. A terminal
-// run only performs cleanup, even when the Job has already disappeared.
+// Reconcile records the workload identity before allowing any execution. A terminal
+// run only performs cleanup, even when the workload has already disappeared.
 func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var run api.AgentRun
 	if err := r.Workloads.APIReader.Get(ctx, req.NamespacedName, &run); err != nil {
@@ -52,7 +53,7 @@ func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if !run.DeletionTimestamp.IsZero() || run.Status.FinishedAt != nil {
 		return r.cleanup(ctx, &run)
 	}
-	// Keep the policy owner alive until foreground deletion drains Job Pods.
+	// Keep the policy owner alive until foreground deletion drains workload Pods.
 	if !controllerutil.ContainsFinalizer(&run, runFinalizer) {
 		patch := client.MergeFromWithOptions(run.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		controllerutil.AddFinalizer(&run, runFinalizer)
@@ -89,12 +90,20 @@ func pendingRun(run *api.AgentRun, reason, message string) (ctrl.Result, error) 
 	return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 }
 
+// Once pinned, the run follows this child even if the Agent is edited or deleted.
+func runChild(run *api.AgentRun) (client.Object, types.UID, string) {
+	if run.Status.SandboxName != "" {
+		return &sandboxv1.Sandbox{}, run.Status.SandboxUID, sandboxv1.SandboxKind
+	}
+	return &batchv1.Job{}, run.Status.JobUID, "Job"
+}
+
 func (r *AgentRunReconciler) advance(ctx context.Context, run *api.AgentRun) (ctrl.Result, error) {
-	job := &batchv1.Job{}
-	err := r.Workloads.APIReader.Get(ctx, policyKey(run), job)
+	child, uid, kind := runChild(run)
+	err := r.Workloads.APIReader.Get(ctx, policyKey(run), child)
 	if apierrors.IsNotFound(err) {
-		if run.Status.JobUID != "" {
-			return finishRun(run, api.RunFailed, "JobLost", "The recorded Job disappeared before completion")
+		if uid != "" {
+			return finishRun(run, api.RunFailed, kind+"Lost", "The recorded "+kind+" disappeared before completion")
 		}
 		if time.Since(run.CreationTimestamp.Time) >= preparationTimeout {
 			return preparationTimedOut(run)
@@ -104,16 +113,23 @@ func (r *AgentRunReconciler) advance(ctx context.Context, run *api.AgentRun) (ct
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !metav1.IsControlledBy(job, run) || (run.Status.JobUID != "" && job.UID != run.Status.JobUID) {
-		return finishRun(run, api.RunFailed, "JobConflict", "Job identity does not match this run")
+	if !metav1.IsControlledBy(child, run) || (uid != "" && child.GetUID() != uid) {
+		return finishRun(run, api.RunFailed, kind+"Conflict", kind+" identity does not match this run")
 	}
-	if !job.DeletionTimestamp.IsZero() {
-		return finishRun(run, api.RunFailed, "JobDeleted", "Job was deleted before completion")
+	if child.GetDeletionTimestamp() != nil {
+		return finishRun(run, api.RunFailed, kind+"Deleted", kind+" was deleted before completion")
 	}
-	if run.Status.JobUID == "" {
+	if uid == "" {
 		// Recover a successful create whose status write was interrupted.
-		return r.recordJob(ctx, run, job)
+		return r.recordChild(ctx, run, child)
 	}
+	if box, ok := child.(*sandboxv1.Sandbox); ok {
+		return r.monitorSandbox(ctx, run, box)
+	}
+	return r.monitorJob(ctx, run, child.(*batchv1.Job))
+}
+
+func (r *AgentRunReconciler) monitorJob(ctx context.Context, run *api.AgentRun, job *batchv1.Job) (ctrl.Result, error) {
 	if job.Status.StartTime != nil {
 		run.Status.StartedAt = job.Status.StartTime.DeepCopy()
 	}
@@ -142,7 +158,7 @@ func (r *AgentRunReconciler) prepare(ctx context.Context, run *api.AgentRun) (ct
 		return ctrl.Result{}, err
 	}
 	if expected := run.Spec.ExpectedAgent; expected != nil && (expected.UID != agent.UID || expected.Generation != agent.Generation) {
-		return finishRun(run, api.RunFailed, "AgentChanged", "Agent identity or generation changed before Job creation")
+		return finishRun(run, api.RunFailed, "AgentChanged", "Agent identity or generation changed before workload creation")
 	}
 	if agent.Spec.Execution.Mode != api.ExecutionOnDemand {
 		return finishRun(run, api.RunFailed, "InvalidMode", "AgentRun requires an OnDemand Agent")
@@ -163,71 +179,91 @@ func (r *AgentRunReconciler) prepare(ctx context.Context, run *api.AgentRun) (ct
 	if err != nil {
 		return pendingRun(run, "TemplateUnavailable", "Waiting for workload security settings")
 	}
-	job, err := jobForRun(run, effective, runtime)
+	return r.createRunWorkload(ctx, run, effective, runtime)
+}
+
+func (r *AgentRunReconciler) createRunWorkload(ctx context.Context, run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (ctrl.Result, error) {
+	child, err := workloadForRun(run, agent, runtime)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Persist the expected snapshot before creation. Recovery must never trust
-	// an existing Job's mutable annotations as the source of intent.
+	digest, err := snapshotDigest(child)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// Persist the expected backend and snapshot before creation. Recovery must
+	// never trust a child's mutable annotations as the source of intent.
 	if run.Status.SnapshotDigest == "" {
 		run.Status.AgentUID = agent.UID
 		run.Status.AgentGeneration = agent.Generation
-		run.Status.SnapshotDigest = snapshotDigest(job)
-		return pendingRun(run, "TemplatePinned", "Ready to create the suspended Job")
+		run.Status.SnapshotDigest = digest
+		if agent.Spec.Sandbox != nil {
+			run.Status.SandboxName = child.GetName()
+		}
+		return pendingRun(run, "TemplatePinned", "Ready to create the suspended workload")
 	}
-	if run.Status.SnapshotDigest != snapshotDigest(job) {
-		return finishRun(run, api.RunFailed, "TemplateChanged", "Agent or egress settings changed during preparation")
+	if (run.Status.SandboxName != "") != (agent.Spec.Sandbox != nil) || run.Status.SnapshotDigest != digest {
+		return finishRun(run, api.RunFailed, "TemplateChanged", "Agent or security settings changed during preparation")
 	}
-	if err := r.Workloads.Create(ctx, job); err != nil {
-		if apierrors.IsInvalid(err) || apierrors.IsRequestEntityTooLargeError(err) {
-			return finishRun(run, api.RunFailed, "InvalidJob", "The API rejected the rendered Job")
+	if err := r.Workloads.Create(ctx, child, client.FieldValidation("Strict")); err != nil {
+		if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apierrors.IsRequestEntityTooLargeError(err) {
+			_, _, kind := runChild(run)
+			return finishRun(run, api.RunFailed, "Invalid"+kind, "The API rejected the rendered "+kind)
 		}
 		return ctrl.Result{}, err
 	}
-	return r.recordJob(ctx, run, job)
+	return r.recordChild(ctx, run, child)
 }
 
 func preparationTimedOut(run *api.AgentRun) (ctrl.Result, error) {
-	return finishRun(run, api.RunFailed, "PreparationTimedOut", "Job preparation exceeded ten minutes")
+	return finishRun(run, api.RunFailed, "PreparationTimedOut", "Workload preparation exceeded ten minutes")
 }
 
-func (r *AgentRunReconciler) recordJob(ctx context.Context, run *api.AgentRun, job *batchv1.Job) (ctrl.Result, error) {
-	if !metav1.IsControlledBy(job, run) {
-		return finishRun(run, api.RunFailed, "JobConflict", "Job owner does not match this run")
+func (r *AgentRunReconciler) recordChild(ctx context.Context, run *api.AgentRun, child client.Object) (ctrl.Result, error) {
+	_, _, kind := runChild(run)
+	if !metav1.IsControlledBy(child, run) {
+		return finishRun(run, api.RunFailed, kind+"Conflict", kind+" owner does not match this run")
 	}
-	run.Status.JobName = job.Name
-	run.Status.JobUID = job.UID
-	if _, ok := verifiedSnapshot(run, job); !ok {
-		return r.stopJob(ctx, run, job, "InvalidSnapshot", "Job does not match the pinned run template")
+	var suspended bool
+	switch obj := child.(type) {
+	case *sandboxv1.Sandbox:
+		run.Status.SandboxUID = obj.UID
+		suspended = obj.Spec.OperatingMode == sandboxv1.SandboxOperatingModeSuspended
+	case *batchv1.Job:
+		run.Status.JobName, run.Status.JobUID = obj.Name, obj.UID
+		suspended = ptr.Deref(obj.Spec.Suspend, false)
 	}
-	if !ptr.Deref(job.Spec.Suspend, false) {
-		return r.stopJob(ctx, run, job, "UnexpectedRelease", "Job started before its identity was recorded")
+	if _, ok := verifiedSnapshot(run, child); !ok {
+		return r.stopRun(ctx, run, child, "InvalidSnapshot", kind+" does not match the pinned run template")
 	}
-	return pendingRun(run, "JobCreated", "Waiting for execution policies")
+	if !suspended || child.GetAnnotations()[releasedKey] != "" {
+		return r.stopRun(ctx, run, child, "UnexpectedRelease", kind+" started before its identity was recorded")
+	}
+	return pendingRun(run, kind+"Created", "Waiting for execution policies")
 }
 
 func (r *AgentRunReconciler) startOrMonitor(ctx context.Context, run *api.AgentRun, job *batchv1.Job) (ctrl.Result, error) {
 	suspended := ptr.Deref(job.Spec.Suspend, false)
 	released := job.Annotations[releasedKey] == string(run.UID)
 	if suspended && (released || run.Status.Phase == api.RunRunning || job.Status.StartTime != nil) {
-		return r.stopJob(ctx, run, job, "JobSuspended", "Job was suspended after starting")
+		return r.stopRun(ctx, run, job, "JobSuspended", "Job was suspended after starting")
 	}
 	if !suspended && !released {
-		return r.stopJob(ctx, run, job, "UnexpectedRelease", "Job was released outside the controller")
+		return r.stopRun(ctx, run, job, "UnexpectedRelease", "Job was released outside the controller")
 	}
 	if suspended && time.Since(run.CreationTimestamp.Time) >= preparationTimeout {
 		return preparationTimedOut(run)
 	}
 	snapshot, ok := verifiedSnapshot(run, job)
 	if !ok {
-		return r.stopJob(ctx, run, job, "InvalidSnapshot", "Job does not match the pinned run template")
+		return r.stopRun(ctx, run, job, "InvalidSnapshot", "Job does not match the pinned run template")
 	}
 	target := policyTarget{owner: run, labels: runLabels(run), egress: snapshot.Egress}
 	if err := r.Workloads.reconcilePolicies(ctx, target); err != nil {
 		if suspended {
 			return pendingRun(run, "PolicyPending", "Waiting for verified execution policies")
 		}
-		return r.stopJob(ctx, run, job, "PolicyUnavailable", "Stopped Job because its policy could not be verified")
+		return r.stopRun(ctx, run, job, "PolicyUnavailable", "Stopped Job because its policy could not be verified")
 	}
 	if suspended {
 		// Mark the release atomically with unsuspension. A failed status write
@@ -245,8 +281,8 @@ func (r *AgentRunReconciler) startOrMonitor(ctx context.Context, run *api.AgentR
 	return ctrl.Result{}, nil
 }
 
-func (r *AgentRunReconciler) stopJob(ctx context.Context, run *api.AgentRun, job *batchv1.Job, reason, message string) (ctrl.Result, error) {
-	if err := r.Workloads.deleteForeground(ctx, job); err != nil {
+func (r *AgentRunReconciler) stopRun(ctx context.Context, run *api.AgentRun, child client.Object, reason, message string) (ctrl.Result, error) {
+	if err := r.Workloads.deleteForeground(ctx, child); err != nil {
 		return ctrl.Result{}, err
 	}
 	return finishRun(run, api.RunFailed, reason, message)
@@ -256,24 +292,13 @@ func (r *AgentRunReconciler) cleanup(ctx context.Context, run *api.AgentRun) (ct
 	if !controllerutil.ContainsFinalizer(run, runFinalizer) {
 		return ctrl.Result{}, nil
 	}
-	if run.DeletionTimestamp.IsZero() && run.Status.JobUID != "" {
-		ttl := time.Duration(ptr.Deref(run.Spec.TTLSecondsAfterFinished, 300)) * time.Second
-		if remaining := time.Until(run.Status.FinishedAt.Add(ttl)); remaining > 0 {
-			return ctrl.Result{RequeueAfter: remaining}, nil
-		}
-	}
-	job := &batchv1.Job{}
-	err := r.Workloads.APIReader.Get(ctx, policyKey(run), job)
+	child, uid, _ := runChild(run)
+	err := r.Workloads.APIReader.Get(ctx, policyKey(run), child)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	if err == nil && (run.Status.JobUID == "" || job.UID == run.Status.JobUID) && metav1.IsControlledBy(job, run) {
-		if job.DeletionTimestamp.IsZero() {
-			if err := r.Workloads.deleteForeground(ctx, job); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+	if err == nil && (uid == "" || child.GetUID() == uid) && metav1.IsControlledBy(child, run) {
+		return r.drainRunWorkload(ctx, run, child, uid != "")
 	}
 	if err := r.Workloads.reconcilePolicies(ctx, policyTarget{owner: run}); err != nil {
 		return ctrl.Result{}, err
@@ -283,16 +308,39 @@ func (r *AgentRunReconciler) cleanup(ctx context.Context, run *api.AgentRun) (ct
 	return ctrl.Result{}, client.IgnoreNotFound(r.Workloads.Patch(ctx, run, patch))
 }
 
+func (r *AgentRunReconciler) drainRunWorkload(ctx context.Context, run *api.AgentRun, child client.Object, recorded bool) (ctrl.Result, error) {
+	draining := ctrl.Result{RequeueAfter: time.Second}
+	if child.GetDeletionTimestamp() != nil {
+		return draining, nil
+	}
+	if run.DeletionTimestamp.IsZero() && recorded {
+		ttl := time.Duration(ptr.Deref(run.Spec.TTLSecondsAfterFinished, 300)) * time.Second
+		until := run.Status.FinishedAt.Add(ttl)
+		if remaining := time.Until(until); remaining > 0 {
+			if box, ok := child.(*sandboxv1.Sandbox); ok {
+				if err := r.retainSandbox(ctx, box, until); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
+			return ctrl.Result{RequeueAfter: remaining}, nil
+		}
+	}
+	return draining, r.Workloads.deleteForeground(ctx, child)
+}
+
 func (r *AgentRunReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	builder := ctrl.NewControllerManagedBy(mgr).For(&api.AgentRun{}).
 		Owns(&batchv1.Job{}).Owns(&networkingv1.NetworkPolicy{}).Named("agentrun")
 	if r.Workloads.ciliumAvailable {
 		builder.Owns(&ciliumv2.CiliumNetworkPolicy{})
 	}
+	if r.Workloads.sandboxAvailable {
+		builder.Owns(&sandboxv1.Sandbox{})
+	}
 	return builder.Complete(r)
 }
 
-// Job annotations remain mutable, so the run's status pins their expected digest.
+// Workload annotations remain mutable, so the run's status pins their expected digest.
 const snapshotKey = "agents.kohort.dev/run-template"
 const runLabel = "agents.kohort.dev/run-uid"
 
@@ -302,16 +350,34 @@ type runSnapshot struct {
 	Egress     *api.EgressSpec `json:"egress,omitempty"`
 }
 
-func snapshotDigest(job *batchv1.Job) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(job.Annotations[snapshotKey])))
+func snapshotDigest(child client.Object) (string, error) {
+	data := []byte(child.GetAnnotations()[snapshotKey])
+	if box, ok := child.(*sandboxv1.Sandbox); ok {
+		// Unlike a Job, a Sandbox has a mutable Pod template. Bind the full
+		// blueprint, leaving only operating mode and expiry for release.
+		blueprint, err := json.Marshal(box.Spec.SandboxBlueprint)
+		if err != nil {
+			return "", err
+		}
+		data = append(append(data, 0), blueprint...)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
-func verifiedSnapshot(run *api.AgentRun, job *batchv1.Job) (runSnapshot, bool) {
+func verifiedSnapshot(run *api.AgentRun, child client.Object) (runSnapshot, bool) {
 	var snapshot runSnapshot
-	if job.Spec.Template.Labels[runLabel] != string(run.UID) || snapshotDigest(job) != run.Status.SnapshotDigest {
+	var labels map[string]string
+	switch obj := child.(type) {
+	case *batchv1.Job:
+		labels = obj.Spec.Template.Labels
+	case *sandboxv1.Sandbox:
+		labels = obj.Spec.PodTemplate.ObjectMeta.Labels
+	}
+	digest, err := snapshotDigest(child)
+	if err != nil || labels[runLabel] != string(run.UID) || digest != run.Status.SnapshotDigest {
 		return snapshot, false
 	}
-	err := json.Unmarshal([]byte(job.Annotations[snapshotKey]), &snapshot)
+	err = json.Unmarshal([]byte(child.GetAnnotations()[snapshotKey]), &snapshot)
 	return snapshot, err == nil && snapshot.AgentUID == run.Status.AgentUID && snapshot.Generation == run.Status.AgentGeneration
 }
 
@@ -333,7 +399,7 @@ func runMetadata(run *api.AgentRun, agent *api.Agent) (metav1.ObjectMeta, error)
 	}, nil
 }
 
-func jobForRun(run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (*batchv1.Job, error) {
+func workloadForRun(run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (client.Object, error) {
 	spec, err := renderPodSpec(agent, workloadContainer(*runtime), corev1.RestartPolicyNever)
 	if err != nil {
 		return nil, err
@@ -341,6 +407,13 @@ func jobForRun(run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (
 	metadata, err := runMetadata(run, agent)
 	if err != nil {
 		return nil, err
+	}
+	if agent.Spec.Sandbox != nil {
+		spec.ActiveDeadlineSeconds = new(run.Spec.TimeoutSeconds)
+		box := sandboxSpec(agent, spec, runLabels(run))
+		box.OperatingMode = sandboxv1.SandboxOperatingModeSuspended
+		box.FailedPodPolicy = sandboxv1.FailedPodPolicyRetain
+		return &sandboxv1.Sandbox{ObjectMeta: metadata, Spec: box}, nil
 	}
 	return &batchv1.Job{
 		ObjectMeta: metadata,

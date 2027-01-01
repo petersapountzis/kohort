@@ -27,6 +27,9 @@ spec:
     - jsonPath: .status.jobName
       name: Job
       type: string
+    - jsonPath: .status.sandboxName
+      name: Sandbox
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -67,7 +70,7 @@ spec:
               expectedAgent:
                 description: |-
                   ExpectedAgent binds the request to the Agent checked by the caller.
-                  Omit to resolve the latest definition when preparing the Job.
+                  Omit to resolve the latest definition when preparing the workload.
                 properties:
                   generation:
                     format: int64
@@ -93,7 +96,7 @@ spec:
                 type: object
               timeoutSeconds:
                 default: 600
-                description: TimeoutSeconds limits the Job's active time.
+                description: TimeoutSeconds limits the workload's active time.
                 format: int64
                 maximum: 86400
                 minimum: 1
@@ -147,9 +150,19 @@ spec:
                 type: string
               reason:
                 type: string
+              sandboxName:
+                description: SandboxName pins the selected backend before creating
+                  a suspended Sandbox.
+                type: string
+              sandboxUID:
+                description: |-
+                  UID is a type that holds unique ID values, including UUIDs.  Because we
+                  don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                  intent and helps make sure that UIDs and names do not get conflated.
+                type: string
               snapshotDigest:
                 description: SnapshotDigest pins the Agent identity and egress settings
-                  before Job creation.
+                  before workload creation.
                 type: string
               startedAt:
                 format: date-time

@@ -803,8 +803,6 @@ spec:
                 && self.serviceAccountName != ''default'')'
             - message: parameters require OnDemand execution
               rule: '!has(self.parameters) || self.execution.mode == ''OnDemand'''
-            - message: sandbox requires Service execution
-              rule: '!has(self.sandbox) || self.execution.mode == ''Service'''
           status:
             description: status defines the observed state of Agent
             properties:

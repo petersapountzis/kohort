@@ -15,7 +15,6 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.execution.mode != 'OnDemand' || !has(self.discovery) || (has(self.discovery.static) && !has(self.discovery.static.supportedInterfaces))",message="OnDemand discovery requires static skills without service interfaces"
 // +kubebuilder:validation:XValidation:rule="!has(self.gatewayClient) || !self.gatewayClient.enabled || (has(self.serviceAccountName) && self.serviceAccountName != 'default')",message="gateway clients require a dedicated serviceAccountName"
 // +kubebuilder:validation:XValidation:rule="!has(self.parameters) || self.execution.mode == 'OnDemand'",message="parameters require OnDemand execution"
-// +kubebuilder:validation:XValidation:rule="!has(self.sandbox) || self.execution.mode == 'Service'",message="sandbox requires Service execution"
 type AgentSpec struct {
 	// Parameters declares public, non-secret inputs to an OnDemand execution.
 	// +optional

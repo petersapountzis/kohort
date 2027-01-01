@@ -63,7 +63,7 @@ func (in invocation) values() (map[string]apiextensionsv1.JSON, error) {
 }
 
 // invoke requires a fresh permission check, even after a successful search.
-// The controller independently validates the AgentRun before creating its Job.
+// The controller independently validates the AgentRun before creating its workload.
 func (g *Gateway) invoke(ctx context.Context, user authenticationv1.UserInfo, name string, in invocation) (receipt, error) {
 	agent, err := g.target(ctx, user, name)
 	if err != nil {

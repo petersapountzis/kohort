@@ -25,7 +25,7 @@ type AgentRunSpec struct {
 	AgentRef AgentReference `json:"agentRef"`
 
 	// ExpectedAgent binds the request to the Agent checked by the caller.
-	// Omit to resolve the latest definition when preparing the Job.
+	// Omit to resolve the latest definition when preparing the workload.
 	// +optional
 	ExpectedAgent *AgentRevision `json:"expectedAgent,omitempty"`
 
@@ -34,7 +34,7 @@ type AgentRunSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	Parameters map[string]apiextensionsv1.JSON `json:"parameters,omitempty"`
 
-	// TimeoutSeconds limits the Job's active time.
+	// TimeoutSeconds limits the workload's active time.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=86400
@@ -67,12 +67,15 @@ type AgentRunStatus struct {
 	Message         string        `json:"message,omitempty"`
 	AgentUID        types.UID     `json:"agentUID,omitempty"`
 	AgentGeneration int64         `json:"agentGeneration,omitempty"`
-	// SnapshotDigest pins the Agent identity and egress settings before Job creation.
-	SnapshotDigest string       `json:"snapshotDigest,omitempty"`
-	JobName        string       `json:"jobName,omitempty"`
-	JobUID         types.UID    `json:"jobUID,omitempty"`
-	StartedAt      *metav1.Time `json:"startedAt,omitempty"`
-	FinishedAt     *metav1.Time `json:"finishedAt,omitempty"`
+	// SnapshotDigest pins the Agent identity and egress settings before workload creation.
+	SnapshotDigest string    `json:"snapshotDigest,omitempty"`
+	JobName        string    `json:"jobName,omitempty"`
+	JobUID         types.UID `json:"jobUID,omitempty"`
+	// SandboxName pins the selected backend before creating a suspended Sandbox.
+	SandboxName string       `json:"sandboxName,omitempty"`
+	SandboxUID  types.UID    `json:"sandboxUID,omitempty"`
+	StartedAt   *metav1.Time `json:"startedAt,omitempty"`
+	FinishedAt  *metav1.Time `json:"finishedAt,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -81,6 +84,7 @@ type AgentRunStatus struct {
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=".status.phase"
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=".status.reason"
 // +kubebuilder:printcolumn:name="Job",type=string,JSONPath=".status.jobName"
+// +kubebuilder:printcolumn:name="Sandbox",type=string,JSONPath=".status.sandboxName"
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"
 
 // AgentRun is the Schema for the agentruns API

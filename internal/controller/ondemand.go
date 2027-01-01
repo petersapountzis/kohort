@@ -69,6 +69,11 @@ func (r *AgentReconciler) resolveRunTemplate(ctx context.Context, agent *api.Age
 	if err := validateMounts(effective); err != nil {
 		return nil, err
 	}
+	if effective.Spec.Sandbox != nil {
+		if err := r.checkSandbox(ctx, effective.Spec.Sandbox); err != nil {
+			return nil, err
+		}
+	}
 	target := serviceTarget(effective)
 	if err := r.checkEgressSupport(target.egress, target.ciliumPolicy() != nil); err != nil {
 		return nil, err

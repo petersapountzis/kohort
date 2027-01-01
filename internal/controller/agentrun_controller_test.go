@@ -11,7 +11,9 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	sandboxv1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -48,7 +50,7 @@ var _ = Describe("AgentRun", func() {
 		Expect(k8sClient.Create(ctx, run)).To(Succeed())
 		runKey := client.ObjectKeyFromObject(run)
 		DeferCleanup(func() {
-			for _, child := range []client.Object{&batchv1.Job{}, &networkingv1.NetworkPolicy{}} {
+			for _, child := range []client.Object{&batchv1.Job{}, &sandboxv1.Sandbox{}, &networkingv1.NetworkPolicy{}} {
 				child.SetNamespace(run.Namespace)
 				child.SetName(policyKey(run).Name)
 				// envtest has no garbage collector to finish foreground deletion.
@@ -69,6 +71,173 @@ var _ = Describe("AgentRun", func() {
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, runKey, &api.AgentRun{}))).To(BeTrue())
 		})
 	}
+
+	Context("with a Sandbox", func() {
+		BeforeEach(func() {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "sandbox-runs-"}}
+			Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+			DeferCleanup(func() { Expect(k8sClient.Delete(ctx, ns)).To(Succeed()) })
+			run.Namespace, agent.Namespace = ns.Name, ns.Name
+			startSandboxAgents(ns.Name)
+			workloads.sandboxAvailable = true
+			agent.Spec.Sandbox = &api.SandboxSpec{RuntimeClassName: testRuntimeClass()}
+			agent.Spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{Mode: api.EgressDenyAll}}
+		})
+		waitForRegistration := func() {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(agent), agent)).To(Succeed())
+				g.Expect(agent.Status.ObservedGeneration).To(Equal(agent.Generation))
+				g.Expect(meta.IsStatusConditionTrue(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+			}, 10*time.Second, 50*time.Millisecond).Should(Succeed())
+		}
+		getBox := func() *sandboxv1.Sandbox {
+			GinkgoHelper()
+			box := &sandboxv1.Sandbox{}
+			Expect(k8sClient.Get(ctx, policyKey(run), box)).To(Succeed())
+			return box
+		}
+		pin := func() {
+			GinkgoHelper()
+			submit()
+			waitForRegistration()
+			step()
+			Expect(run.Status.Reason).To(Equal("TemplatePinned"))
+			Expect(run.Status.SandboxName).To(Equal(policyKey(run).Name))
+			Expect(run.Status.SandboxUID).To(BeEmpty())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &sandboxv1.Sandbox{}))).To(BeTrue())
+		}
+		prepareBox := func() *sandboxv1.Sandbox {
+			GinkgoHelper()
+			pin()
+			step()
+			box := getBox()
+			Expect(run.Status.SandboxUID).To(Equal(box.UID))
+			Expect(run.Status.JobName).To(BeEmpty())
+			Expect(metav1.IsControlledBy(box, run)).To(BeTrue())
+			Expect(box.Spec.OperatingMode).To(Equal(sandboxv1.SandboxOperatingModeSuspended))
+			Expect(box.Spec.ShutdownTime).To(BeNil())
+			step()
+			Expect(run.Status.Reason).To(Equal("SandboxPending"))
+			reportSandbox(box, sandboxv1.SandboxConditionSuspended, sandboxv1.SandboxReasonSuspendedPodTerminated)
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &batchv1.Job{}))).To(BeTrue())
+			return box
+		}
+
+		It("uses the rendered image and parameters, gates release on egress, and retains logs after success", func() {
+			box := prepareBox()
+			pod := box.Spec.PodTemplate.Spec
+			Expect(pod.RuntimeClassName).To(HaveValue(Equal(agent.Spec.Sandbox.RuntimeClassName)))
+			Expect(pod.ActiveDeadlineSeconds).To(HaveValue(Equal(run.Spec.TimeoutSeconds)))
+			Expect(pod.RestartPolicy).To(Equal(corev1.RestartPolicyNever))
+			Expect(pod.Containers[0].Args).To(ContainElement("42"))
+			Expect(pod.Containers[0].Env[1].Value).To(Equal("org/project#42: Check tests"))
+			Expect(pod.Containers[0].ReadinessProbe).To(BeNil())
+			Expect(pod.Volumes[0].EmptyDir).NotTo(BeNil())
+			Expect(box.Spec.FailedPodPolicy).To(Equal(sandboxv1.FailedPodPolicyRetain))
+			workloads.NetworkPolicyEnabled = false
+			step()
+			Expect(run.Status.Reason).To(Equal("PolicyPending"))
+			Expect(getBox().Spec.OperatingMode).To(Equal(sandboxv1.SandboxOperatingModeSuspended))
+			workloads.NetworkPolicyEnabled = true
+			step()
+			Expect(run.Status.Phase).To(Equal(api.RunRunning))
+			box = getBox()
+			Expect(box.Spec.OperatingMode).To(Equal(sandboxv1.SandboxOperatingModeRunning))
+			Expect(box.Spec.ShutdownTime.Sub(run.Status.StartedAt.Time)).To(Equal(10 * time.Minute))
+			policy := &networkingv1.NetworkPolicy{}
+			Expect(k8sClient.Get(ctx, policyKey(run), policy)).To(Succeed())
+			Expect(policy.Spec.PodSelector.MatchLabels).To(Equal(box.Spec.PodTemplate.ObjectMeta.Labels))
+			reportSandbox(box, sandboxv1.SandboxConditionFinished, sandboxv1.SandboxReasonPodSucceeded)
+			step()
+			Expect(run.Status.Phase).To(Equal(api.RunSucceeded))
+			step()
+			retained := getBox()
+			Expect(retained.UID).To(Equal(box.UID))
+			Expect(retained.Spec.ShutdownTime.Sub(run.Status.FinishedAt.Time)).To(Equal(5 * time.Minute))
+			Expect(retained.Spec.PodTemplate.Spec.SchedulingGates).To(HaveLen(1))
+			Expect(k8sClient.Delete(ctx, retained, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
+			step()
+			Expect(run.Status.Phase).To(Equal(api.RunSucceeded))
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &sandboxv1.Sandbox{}))).To(BeTrue())
+		})
+
+		It("rejects a switch back to a Job after pinning the sandbox", func() {
+			pin()
+			agent.Spec.Sandbox = nil
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			waitForRegistration()
+			step()
+			Expect(run.Status.Reason).To(Equal("TemplateChanged"))
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &batchv1.Job{}))).To(BeTrue())
+		})
+
+		It("refuses a changed Pod template when recovering a create", func() {
+			box := prepareBox()
+			run.Status.SandboxUID = ""
+			Expect(k8sClient.Status().Update(ctx, run)).To(Succeed())
+			box.Spec.PodTemplate.Spec.RuntimeClassName = nil
+			Expect(k8sClient.Update(ctx, box)).To(Succeed())
+			step()
+			Expect(run.Status.Reason).To(Equal("InvalidSnapshot"))
+			Expect(getBox().DeletionTimestamp).NotTo(BeNil())
+		})
+
+		It("recovers an interrupted release and reports failed Pods without retrying", func() {
+			prepareBox()
+			step()
+			box := getBox()
+			run.Status.Phase, run.Status.StartedAt = api.RunPending, nil
+			Expect(k8sClient.Status().Update(ctx, run)).To(Succeed())
+			step()
+			Expect(run.Status.Phase).To(Equal(api.RunRunning))
+			Expect(run.Status.StartedAt).NotTo(BeNil())
+			Expect(getBox().Generation).To(Equal(box.Generation))
+			reportSandbox(box, sandboxv1.SandboxConditionFinished, sandboxv1.SandboxReasonPodFailed)
+			step()
+			Expect(run.Status.Phase).To(Equal(api.RunFailed))
+			Expect(run.Status.Reason).To(Equal("SandboxFailed"))
+		})
+
+		It("fails when a recorded Sandbox disappears and does not resubmit it", func() {
+			box := prepareBox()
+			Expect(k8sClient.Delete(ctx, box, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
+			step()
+			Expect(run.Status.Reason).To(Equal("SandboxLost"))
+			step()
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &sandboxv1.Sandbox{}))).To(BeTrue())
+		})
+
+		It("stops an expired Sandbox even without a Pod completion event", func() {
+			prepareBox()
+			step()
+			box := getBox()
+			box.Spec.ShutdownTime = new(metav1.NewTime(time.Now().Add(-time.Minute)))
+			run.Status.StartedAt = new(metav1.NewTime(box.Spec.ShutdownTime.Add(-time.Duration(run.Spec.TimeoutSeconds) * time.Second)))
+			Expect(k8sClient.Update(ctx, box)).To(Succeed())
+			Expect(k8sClient.Status().Update(ctx, run)).To(Succeed())
+			step()
+			Expect(run.Status.Reason).To(Equal("DeadlineExceeded"))
+			Expect(getBox().DeletionTimestamp).NotTo(BeNil())
+		})
+
+		It("keeps the network policy until foreground cleanup completes", func() {
+			run.Spec.TTLSecondsAfterFinished = new(int32(0))
+			prepareBox()
+			step()
+			reportSandbox(getBox(), sandboxv1.SandboxConditionFinished, sandboxv1.SandboxReasonPodSucceeded)
+			step()
+			step()
+			box := getBox()
+			Expect(box.Finalizers).To(ContainElement(metav1.FinalizerDeleteDependents))
+			Expect(k8sClient.Get(ctx, policyKey(run), &networkingv1.NetworkPolicy{})).To(Succeed())
+			box.Finalizers = nil
+			Expect(k8sClient.Update(ctx, box)).To(Succeed())
+			step()
+			Expect(run.Finalizers).NotTo(ContainElement(runFinalizer))
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &networkingv1.NetworkPolicy{}))).To(BeTrue())
+		})
+	})
 
 	prepare := func() *batchv1.Job {
 		GinkgoHelper()
