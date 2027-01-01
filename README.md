@@ -1,54 +1,62 @@
 # Kohort
 
-Kohort is a declarative Kubernetes control plane for agentic workloads.
-Deploy a kohort of agents from your own container images. Keep an HTTP
-service running or start a fresh workload for each request. Publish skills
-for discovery and share security policies across agents.
+**Run agents on Kubernetes and let them find and call each other.**
 
-[Helm controller](charts/kohort/README.md) · [Helm gateway](charts/kohort-gateway/README.md) · [Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway and MCP](docs/gateway.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
+Bring a container image built with your preferred language or framework.
+Kohort can keep it running as an HTTP service or start a fresh Kubernetes
+Job for each request. You decide who can call it and what it can access.
+
+[Quickstart](docs/getting-started.md) · [Examples](examples/README.md) · [API reference](docs/api.md) · [Releases](https://github.com/petersapountzis/kohort/releases)
+
+## How it works
+
+Imagine a coding assistant that needs to check the size of a pull request.
+Your team already has a script for that. Package it in a container and
+register it with Kohort as an on-demand agent.
+
+1. **Find a reviewer.** The assistant searches for the `check-pr-size` skill
+   through the optional MCP gateway. The reviewer is discoverable even
+   when it has no running Pods.
+2. **Ask for a check.** The assistant supplies a pull request ID. The gateway
+   checks its permissions and validates the inputs. The assistant needs
+   no direct access to the Kubernetes API.
+3. **Run once.** Kohort starts a Job and tracks it to completion. The gateway
+   returns a run ID. Use `kubectl` to check the outcome and read the logs.
+
+The reviewer can be a simple script. It needs neither a language model
+nor its own MCP server. [Try the two-agent example](examples/gateway/README.md).
+
+## What you control
+
+| You choose | Kohort handles |
+| --- | --- |
+| How an agent runs | Keep an HTTP service available or launch a separate [on-demand run](docs/on-demand.md) for each request. |
+| How callers find it | Publish skills and accepted inputs in a catalog. Callers can search through [MCP or HTTP](docs/gateway.md) and invoke on-demand agents. |
+| Who can use it | Grant a caller permission to invoke specific agents through the gateway using Kubernetes roles. |
+| What it can access | Mount secrets and workspaces, share [security policies](docs/security.md) and restrict outbound traffic on supported clusters. |
+
+Agents run as non-root by default. Use trusted images. For additional isolation,
+the published alpha supports [sandboxed HTTP services](docs/sandboxes.md)
+on clusters with Kubernetes Agent Sandbox and a suitable runtime.
 
 ## Install on Kubernetes
 
-Use Helm 3.18+ with a Kubernetes context that can install CRDs and cluster RBAC.
-Install one controller per cluster.
+Install one controller per cluster with Helm 3.18+ and permission to install
+custom resource definitions and cluster roles.
 
 ```sh
 helm upgrade --install kohort oci://ghcr.io/petersapountzis/kohort/charts/kohort \
   --version 0.1.0-alpha.1 --namespace kohort-system --create-namespace --wait
 ```
 
-[Run your first Agent](docs/getting-started.md) or
-[add a gateway](charts/kohort-gateway/README.md) for a workload namespace.
-Review the [CRD upgrade steps](charts/kohort/README.md#upgrades-and-removal)
-before changing versions.
+**[Run your first agent](docs/getting-started.md)** with a public image and
+`kubectl`. The quickstart needs no model credentials.
 
-## The API
+- [Install the optional gateway](charts/kohort-gateway/README.md) for a workload namespace.
+- [Configure or upgrade the controller](charts/kohort/README.md) and its custom resources.
+- [Verify release images and inspect dependencies](docs/release-security.md).
 
-Kohort provides four namespaced resources in `agents.kohort.dev/v1alpha1`.
-
-| Resource | Purpose |
-| --- | --- |
-| [Agent](docs/api.md#agent) | Define the image, execution mode, runtime settings and optional discovery. |
-| [AgentCard](docs/api.md#agentcard) | Discover an Agent's skills, parameters and available interfaces. Kohort publishes the card. |
-| [AgentRun](docs/api.md#agentrun) | Invoke an on-demand Agent once and track its outcome. |
-| [SecurityProfile](docs/api.md#securityprofile) | Share container and egress settings across Agents. |
-
-The [quickstart](docs/getting-started.md) runs a container on demand and
-reads its output. For agent-to-agent delegation, see the [MCP gateway](docs/gateway.md).
-
-## What Kohort manages
-
-- **Workloads** — Deployments and ClusterIP Services for HTTP agents, or a
-  separate Job for each on-demand run.
-- **[Sandboxes](docs/sandboxes.md)** — run your own image in a Kubernetes
-  Agent Sandbox per Service replica or on-demand invocation.
-- **Storage** — a private `/workspace` per Pod, existing PVCs, and read-only
-  ConfigMap and Secret mounts.
-- **Security** — non-root execution, a read-only root filesystem by default,
-  opt-in ServiceAccount tokens, and inline or shared egress settings.
-
-The API is **v1alpha1**. Use trusted images. Sandbox isolation depends on
-the runtime configured by the cluster administrator.
+Kohort is in alpha. The Kubernetes API is `agents.kohort.dev/v1alpha1`.
 
 ## License
 
