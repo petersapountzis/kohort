@@ -1,21 +1,24 @@
 # Discover and invoke an Agent with MCP
 
-This lab runs two Pods in separate namespaces. Planner uses a short-lived
-ServiceAccount token to ask the gateway for an Agent with the `check-pr-size`
+Two on-demand Agents cooperate on an offline PR check. The Planner Job uses
+a short-lived ServiceAccount token to ask the gateway for the `check-pr-size`
 skill. The gateway checks Planner's `invoke` permission on `pr-size` and can
 submit an AgentRun on its behalf. Planner has no permission to create runs
 or list AgentCards directly.
 
-Use an existing kind cluster with the four Kohort CRDs and the controller
-running. Start from the repository root with Docker, kind, kubectl and
-OpenSSL 3 or newer. Set `KIND_NAME` and `KUBECONFIG` to the same lab.
+Use an existing kind cluster running the current CRDs and controller.
+Update both before using the example. The gateway needs `spec.expectedAgent`
+on AgentRun and Planner needs `spec.gatewayClient` on Agent. Start from the
+repository root with Docker, kind, kubectl and OpenSSL 3 or newer.
+Set `KIND_NAME` and `KUBECONFIG` to the same lab.
 For example, if using the [Cilium lab](../README.md#domain-egress), run
 
 ```sh
 export KIND_NAME=kohort-cilium
 export KUBECONFIG="$HOME/.kube/$KIND_NAME"
 kubectl config current-context
-kubectl get crd agentruns.agents.kohort.dev
+kubectl explain agent.spec.gatewayClient
+kubectl explain agentrun.spec.expectedAgent
 ```
 
 Expect `kind-kohort-cilium` for that example. Use a trusted development
@@ -32,7 +35,8 @@ if installed. This exercise does not install that cluster-wide policy.
 ```sh
 docker build --build-arg COMPONENT=gateway -t kohort-gateway:dev .
 docker build -t kohort-pr-size:v1 examples/ondemand
-kind load docker-image kohort-gateway:dev kohort-pr-size:v1 --name "$KIND_NAME"
+docker build -t kohort-planner:v1 examples/gateway
+kind load docker-image kohort-gateway:dev kohort-pr-size:v1 kohort-planner:v1 --name "$KIND_NAME"
 
 sys=kohort-gateway-system
 demo=kohort-gateway-demo
@@ -60,7 +64,7 @@ stays with the gateway. The client receives only the public certificate.
 kubectl create -f examples/gateway/gateway.yaml -f examples/gateway/planner.yaml
 kubectl -n "$demo" create -f examples/ondemand/agent.yaml
 kubectl -n "$sys" rollout status deploy/gateway --timeout=120s
-kubectl -n "$demo" wait pod/planner --for=condition=Ready --timeout=60s
+kubectl -n "$demo" wait agent/planner --for=condition=Ready --timeout=60s
 kubectl -n "$demo" wait --for=create agentcard/pr-size --timeout=60s
 kubectl -n "$demo" wait agentcard/pr-size --for=condition=Available --timeout=60s
 ```
@@ -70,25 +74,36 @@ kubectl -n "$demo" wait agentcard/pr-size --for=condition=Available --timeout=60
 The [client](check.py) lists the tools, searches by skill and tag, compares
 the same search over HTTP, and prints the parameter contract. It uses the
 [Planner Pod's projected token](planner.yaml) and verifies the gateway's TLS
-certificate. The first command only reads. The second creates a new run each time.
+certificate. The first Planner run only searches and describes. The second
+passes `pullRequest: "kohort#42"` to the reviewer via `invoke_agent`. Each
+repetition starts fresh Jobs.
 
 ```sh
-kubectl -n "$demo" exec -i planner -- python -B - < examples/gateway/check.py
-kubectl -n "$demo" exec -i planner -- python -B - --invoke < examples/gateway/check.py
+show_run() {
+  kubectl -n "$demo" wait "agentrun/$1" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s || return
+  job=$(kubectl -n "$demo" get "agentrun/$1" -o jsonpath='{.status.jobName}')
+  kubectl -n "$demo" logs "job/$job"
+}
+search=$(kubectl create -f examples/gateway/search.yaml -o jsonpath='{.metadata.name}')
+show_run "$search"
+planner=$(kubectl create -f examples/gateway/run.yaml -o jsonpath='{.metadata.name}')
+show_run "$planner"
+kubectl -n "$demo" get agentruns
 ```
 
-Use the name from the `invoke_agent` receipt to follow that run. In a fresh
-demo with just one request, the following commands select it automatically.
+There are three runs. Two belong to Planner and one belongs to the
+reviewer. Planner finishes when it receives a receipt. The reviewer can still
+be running. Select its name from the receipt or, in a fresh demo, use
 
 ```sh
-run=$(kubectl -n "$demo" get agentruns -o jsonpath='{.items[0].metadata.name}')
-kubectl -n "$demo" wait "agentrun/$run" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s
-job=$(kubectl -n "$demo" get "agentrun/$run" -o jsonpath='{.status.jobName}')
-kubectl -n "$demo" logs "job/$job"
+review=$(kubectl -n "$demo" get agentruns -o jsonpath='{.items[?(@.spec.agentRef.name=="pr-size")].metadata.name}')
+show_run "$review"
 ```
 
 Expect `kohort#42: 106 changed lines (+82 -24), limit 100: large`.
-The controller retains the Job for five minutes by default.
+The controller retains the Job for five minutes by default. In a longer-lived
+installation, update the client trust bundle when replacing a self-signed
+certificate and restart the gateway Deployment to load the new key pair.
 
 ## Clean up
 

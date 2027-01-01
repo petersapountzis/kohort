@@ -1,37 +1,20 @@
-apiVersion: v1
-kind: Pod
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
 metadata:
   name: planner
   namespace: kohort-gateway-demo
 spec:
+  execution:
+    mode: OnDemand
   serviceAccountName: planner
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: planner
-      # Reuse the example's Python interpreter to run check.py via kubectl exec.
-      image: kohort-pr-size:v1
-      imagePullPolicy: Never
-      command: ["python", "-B", "-c", "import time; time.sleep(86400)"]
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: ["ALL"]
-      volumeMounts:
-        - name: gateway
-          mountPath: /var/run/kohort
-          readOnly: true
-  volumes:
-    - name: gateway
-      projected:
-        sources:
-          - serviceAccountToken:
-              audience: kohort-gateway
-              expirationSeconds: 600
-              path: token
-          - configMap:
-              name: gateway-ca
+  gatewayClient:
+    enabled: true
+  parameters:
+    - name: pullRequest
+      type: string
+      description: Leave empty to search and describe without starting a review.
+  runtime:
+    image: kohort-planner:v1
+    env:
+      - name: PULL_REQUEST
+        value: "${pullRequest}"

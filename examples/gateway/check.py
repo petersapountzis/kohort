@@ -1,7 +1,7 @@
-"""Run inside the example Planner Pod. Pass --invoke to start one offline PR check."""
+"""Discover the reviewer and submit a run if the Planner received a PR ID."""
 
-import argparse
 import json
+import os
 from pathlib import Path
 import ssl
 from urllib.request import Request, urlopen
@@ -47,9 +47,7 @@ def call(name, arguments, request_id):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--invoke", action="store_true", help="submit one new run")
-    args = parser.parse_args()
+    pull_request = os.environ.get("PULL_REQUEST")
     info = rpc("initialize", {
         "protocolVersion": VERSION,
         "capabilities": {},
@@ -69,10 +67,10 @@ def main():
         raise RuntimeError("Expected permission to invoke pr-size")
     name = matches[0]["name"]
     agent = call("describe_agent", {"name": name}, 4)
-    if args.invoke:
+    if pull_request:
         if not agent["available"] or agent["executionMode"] != "OnDemand":
             raise RuntimeError("Agent is unavailable for a run")
-        call("invoke_agent", {"name": name, "parameters": {"pullRequest": "kohort#42"}}, 5)
+        call("invoke_agent", {"name": name, "parameters": {"pullRequest": pull_request}}, 5)
 
 
 if __name__ == "__main__":

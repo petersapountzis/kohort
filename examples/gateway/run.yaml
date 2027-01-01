@@ -1,0 +1,10 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: AgentRun
+metadata:
+  generateName: planner-
+  namespace: kohort-gateway-demo
+spec:
+  agentRef:
+    name: planner
+  parameters:
+    pullRequest: "kohort#42"

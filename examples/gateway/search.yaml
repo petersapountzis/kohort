@@ -1,0 +1,8 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: AgentRun
+metadata:
+  generateName: search-
+  namespace: kohort-gateway-demo
+spec:
+  agentRef:
+    name: planner
