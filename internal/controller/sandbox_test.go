@@ -101,6 +101,7 @@ var _ = Describe("Sandbox Services", func() {
 		Expect(err).To(MatchError(ContainSubstring("install agents.x-k8s.io")))
 		Expect(k8sClient.Get(ctx, key, a)).To(Succeed())
 		Expect(meta.FindStatusCondition(a.Status.Conditions, api.ConditionReady).Reason).To(Equal("SandboxUnavailable"))
+		Expect(meta.IsStatusConditionFalse(a.Status.Conditions, api.ConditionAvailable)).To(BeTrue())
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
 	})
 
@@ -195,6 +196,7 @@ var _ = Describe("Sandbox Services", func() {
 			g.Expect(k8sClient.Get(ctx, key, a)).To(Succeed())
 			g.Expect(meta.IsStatusConditionFalse(a.Status.Conditions, api.ConditionReady)).To(BeTrue())
 			g.Expect(meta.FindStatusCondition(a.Status.Conditions, api.ConditionReady).Message).To(ContainSubstring("no-runtime"))
+			g.Expect(meta.IsStatusConditionFalse(a.Status.Conditions, api.ConditionAvailable)).To(BeTrue())
 			boxes(g, 0)
 		})
 		patchAgent(func(spec *api.AgentSpec) { spec.Sandbox.RuntimeClassName = runtimeClass })

@@ -74,7 +74,11 @@ func setAgentStatus(a *api.Agent, workload serviceWorkload, svc *corev1.Service,
 		}
 		set(condition, metav1.ConditionFalse, reason, workloadErr.Error())
 		set(api.ConditionServiceReady, metav1.ConditionUnknown, "NotChecked", "Service reconciliation was skipped")
-		set(api.ConditionAvailable, metav1.ConditionUnknown, "AvailabilityUnknown", kind+" could not be verified")
+		if errors.Is(workloadErr, errSandboxUnavailable) {
+			set(api.ConditionAvailable, metav1.ConditionFalse, reason, "The requested sandbox cannot be provided")
+		} else {
+			set(api.ConditionAvailable, metav1.ConditionUnknown, "AvailabilityUnknown", kind+" could not be verified")
+		}
 		set(api.ConditionReady, metav1.ConditionFalse, reason, workloadErr.Error())
 		return
 	}
