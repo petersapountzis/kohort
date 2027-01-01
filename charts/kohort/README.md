@@ -22,11 +22,47 @@ Leave `networkPolicyEnabled` false unless the cluster enforces NetworkPolicy.
 Domain filtering also requires Cilium and `ciliumEnabled=true`. See the
 [security guide](https://github.com/petersapountzis/kohort/blob/main/docs/security.md).
 
-## Upgrades and removal
+## Installing from a source checkout
+
+The commands above install the published chart. The checkout chart includes
+newer CRDs. It rejects the `0.1.0-alpha.1` controller, which can ignore new
+fields, including sandbox settings on AgentRuns. For a fresh install or
+upgrade from source, build the controller from the same revision. Point
+both image values at that build, even when the checkout still lists the
+previous release in `values.yaml`.
+
+Set `REPOSITORY` and `TAG` to that build and check rendering before
+installing CRDs. The guard cannot verify custom image contents.
+
+```sh
+helm template kohort ./charts/kohort -n kohort-system \
+  --set-string image.repository="$REPOSITORY" --set-string image.tag="$TAG" >/dev/null
+```
+
+For an existing installation, review the schema changes, back up resources
+and apply the **checkout's** CRDs first. Skip this step on a fresh install.
+
+```sh
+helm show crds ./charts/kohort | kubectl apply --server-side -f -
+```
+
+Use the same build for installation or upgrade. Wait for rollout to finish
+before using new fields.
+
+```sh
+helm upgrade --install kohort ./charts/kohort -n kohort-system \
+  --create-namespace --wait --set-string image.repository="$REPOSITORY" \
+  --set-string image.tag="$TAG"
+```
+
+## Published chart upgrades and removal
 
 Helm installs missing CRDs on first install and leaves existing definitions
 alone. Review schema changes and back up resources before upgrading.
 Use the same chart version for both steps and include your image overrides.
+Wait for rollout to finish before using new fields. Older controllers can
+ignore newer security settings. Avoid downgrading while Agents depend
+on those settings.
 
 ```sh
 helm show crds "$chart" --version "$version" | kubectl apply --server-side -f -

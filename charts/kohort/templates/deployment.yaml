@@ -1,4 +1,7 @@
 {{- $name := include "kohort.name" . -}}
+{{- if eq (trimPrefix "v" .Values.image.tag) "0.1.0-alpha.1" -}}
+{{- fail "The 0.1.0-alpha.1 controller is incompatible with these CRDs. Set image.repository and image.tag to a matching build." -}}
+{{- end -}}
 {{- if and .Values.ciliumEnabled (not .Values.networkPolicyEnabled) }}{{ fail "Cilium requires networkPolicyEnabled=true" }}{{ end -}}
 apiVersion: apps/v1
 kind: Deployment

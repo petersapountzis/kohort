@@ -107,13 +107,16 @@ tasks:
   helm:check:
     desc: Lint both charts and check configuration guardrails
     cmds:
-      - helm lint --strict charts/kohort
+      - helm lint --strict charts/kohort --set-string image.tag=dev
       - helm lint --strict charts/kohort-gateway --set targetNamespace=engineering
       - |
         set -eu
-        helm template check charts/kohort --set networkPolicyEnabled=true,ciliumEnabled=true >/dev/null
+        helm template check charts/kohort --set-string image.tag=dev --set networkPolicyEnabled=true,ciliumEnabled=true >/dev/null
+        for old in 0.1.0-alpha.1 v0.1.0-alpha.1; do
+          if helm template check charts/kohort --set-string image.tag="$old" >/dev/null 2>&1; then exit 1; fi
+        done
         helm template check charts/kohort-gateway --set targetNamespace=engineering,tls.existingSecret=external >/dev/null
-        if helm template check charts/kohort --set ciliumEnabled=true >/dev/null 2>&1; then exit 1; fi
+        if helm template check charts/kohort --set-string image.tag=dev --set ciliumEnabled=true >/dev/null 2>&1; then exit 1; fi
         if helm template check charts/kohort-gateway >/dev/null 2>&1; then exit 1; fi
   helm:package:
     desc: Build versioned controller and gateway archives in bin/charts
