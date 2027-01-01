@@ -1,5 +1,16 @@
 # kohort - AI Agent Guide
 
+## Keep documentation current on main
+
+Review the documentation impact of every change headed to `main`. Include
+affected guides, examples and chart READMEs in the same change as the behavior
+they describe. Update the root README when the overview or quickstart changes.
+Keep unreleased features distinct from the published version.
+
+Follow [the contributor guide](docs/contributing.md) to regenerate references
+and run `task docs:build` before pushing. For internal changes with no visible
+effect, note that in the handoff instead of editing unrelated pages.
+
 ## Project Structure
 
 **Single-group layout (default):**

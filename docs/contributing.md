@@ -3,6 +3,18 @@
 Start with the [local development guide](local-development.md). Use an
 isolated test cluster for end-to-end tests.
 
+## Keep docs in sync with main
+
+The documentation site publishes from `main`. Review each change for its
+effect on users and operators. Update the relevant guides, examples and
+chart READMEs alongside changes to APIs, defaults, permissions, installation
+or behavior. Keep the root README and quickstart accurate for the published
+release and mark features that require a newer checkout.
+
+Run `task docs:build` before pushing. Check the affected pages and examples
+against the change. The strict build checks the site structure, but it
+cannot tell whether an example still works.
+
 ## Change the API
 
 Edit the Go types and validation markers in `api/v1alpha1`. Run
