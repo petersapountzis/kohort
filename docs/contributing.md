@@ -3,14 +3,6 @@
 Start with the [local development guide](local-development.md). Use an
 isolated test cluster for end-to-end tests.
 
-## Review features before they reach main
-
-Maintainers arrange an independent agent review for every feature, including
-direct pushes. A separate agent reviews the implementation, tests, generated
-files and documentation against the requirements. Address findings and have
-material revisions reviewed again before merging or pushing. Record the
-review outcome and checks in the pull request or handoff.
-
 ## Keep docs in sync with main
 
 The documentation site publishes from `main`. Review each change for its
