@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -28,6 +29,7 @@ const (
 	httpPortName        = "http"
 	workspaceVolumeName = "workspace"
 	workspaceMountPath  = "/workspace"
+	gatewayMountPath    = "/var/run/kohort"
 	creationManager     = "kohort-create"
 	workloadManager     = "kohort-controller"
 )
@@ -106,9 +108,28 @@ func workloadPodSpec(agent *agentsv1alpha1.Agent, container *coreapply.Container
 		WithAutomountServiceAccountToken(ptr.Deref(agent.Spec.AutomountServiceAccountToken, false))
 	addStorage(podSpec, container, &agent.Spec)
 	addFileMounts(podSpec, container, agent.Spec.Runtime.Files)
+	if c := agent.Spec.GatewayClient; c != nil && c.Enabled {
+		addGatewayCredentials(podSpec, container)
+	}
 	podSpec.WithContainers(container)
 
 	return podSpec
+}
+
+func addGatewayCredentials(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.ContainerApplyConfiguration) {
+	const name = "gateway-client"
+	token := coreapply.ServiceAccountTokenProjection().
+		WithAudience(agentsv1alpha1.GatewayAudience).
+		WithExpirationSeconds(600).
+		WithPath("token")
+	ca := coreapply.ConfigMapProjection().WithName("gateway-ca").
+		WithItems(coreapply.KeyToPath().WithKey("ca.crt").WithPath("ca.crt"))
+	source := coreapply.ProjectedVolumeSource().WithSources(
+		coreapply.VolumeProjection().WithServiceAccountToken(token),
+		coreapply.VolumeProjection().WithConfigMap(ca),
+	)
+	pod.WithVolumes(coreapply.Volume().WithName(name).WithProjected(source))
+	container.WithVolumeMounts(coreapply.VolumeMount().WithName(name).WithMountPath(gatewayMountPath).WithReadOnly(true))
 }
 
 func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.ContainerApplyConfiguration, spec *agentsv1alpha1.AgentSpec) {
@@ -367,6 +388,22 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agents
 }
 
 func validateMounts(agent *agentsv1alpha1.Agent) error {
+	// A user mount must not mask the token or its trust root.
+	if c := agent.Spec.GatewayClient; c != nil && c.Enabled {
+		overlaps := func(path string) bool {
+			return path == gatewayMountPath || strings.HasPrefix(path, gatewayMountPath+"/") || strings.HasPrefix(gatewayMountPath, path+"/")
+		}
+		for _, m := range agent.Spec.PersistentMounts {
+			if overlaps(m.MountPath) {
+				return fmt.Errorf("persistent mount %q overlaps gateway credentials", m.MountPath)
+			}
+		}
+		for _, f := range agent.Spec.Runtime.Files {
+			if overlaps(f.MountPath) {
+				return fmt.Errorf("file mount %q overlaps gateway credentials", f.MountPath)
+			}
+		}
+	}
 	// Each list has unique paths in the CRD. Check across lists before sending SSA.
 	if len(agent.Spec.Runtime.Files) > 0 && len(agent.Spec.PersistentMounts) > 0 {
 		paths := sets.New[string]()

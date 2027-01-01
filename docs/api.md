@@ -39,6 +39,7 @@ credentials are required.
 | `spec.security` | No | [Runtime defaults](security.md) | Inline security settings, mutually exclusive with `securityProfileRef` |
 | `spec.securityProfileRef.name` | No | — | Name of a SecurityProfile in the Agent namespace |
 | `spec.serviceAccountName` | No | Namespace default | Existing ServiceAccount in the Agent namespace |
+| `spec.gatewayClient.enabled` | No | `false` | Project a gateway token and the `gateway-ca` ConfigMap at `/var/run/kohort`. Requires an explicit, non-default ServiceAccount. |
 | `spec.automountServiceAccountToken` | No | `false` | Mount Kubernetes API credentials in workload Pods |
 | `spec.workspace.enabled` | No | `true` | Mount a private scratch directory at `/workspace` |
 | `spec.workspace.sizeLimit` | No | `1Gi` | Positive storage quantity per Pod |

@@ -52,6 +52,49 @@ var _ = Describe("Agent controller", func() {
 		})
 	})
 
+	It("uses a separate gateway projection only with an explicit caller identity", func() {
+		agent.Spec.GatewayClient = &api.GatewayClientSpec{Enabled: true}
+		for _, name := range []string{"", "default"} {
+			agent.Spec.ServiceAccountName = name
+			Expect(apierrors.IsInvalid(k8sClient.Update(ctx, agent))).To(BeTrue())
+		}
+		agent.Spec.ServiceAccountName = "planner"
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		var d appsv1.Deployment
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &d)).To(Succeed())
+		pod := d.Spec.Template.Spec
+		Expect(pod.ServiceAccountName).To(Equal("planner"))
+		Expect(pod.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+		Expect(pod.Containers[0].VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "gateway-client", MountPath: gatewayMountPath, ReadOnly: true}))
+		Expect(pod.Volumes).To(HaveLen(2))
+		projection := pod.Volumes[1].Projected
+		Expect(projection).NotTo(BeNil())
+		Expect(projection.Sources).To(HaveLen(2))
+		Expect(projection.Sources[0].ServiceAccountToken.Audience).To(Equal(api.GatewayAudience))
+		Expect(projection.Sources[1].ConfigMap.Name).To(Equal("gateway-ca"))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+		agent.Spec.GatewayClient = nil
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &d)).To(Succeed())
+		Expect(d.Spec.Template.Spec.Volumes).To(HaveLen(1))
+		Expect(d.Spec.Template.Spec.Containers[0].VolumeMounts).To(HaveLen(1))
+	})
+
+	It("keeps file and claim mounts from covering the gateway token or CA", func() {
+		agent.Spec.GatewayClient = &api.GatewayClientSpec{Enabled: true}
+		agent.Spec.Runtime.Files = []api.FileMount{{MountPath: gatewayMountPath + "/token"}}
+		Expect(validateMounts(agent)).To(HaveOccurred())
+		agent.Spec.Runtime.Files = nil
+		agent.Spec.PersistentMounts = []api.PersistentMount{{MountPath: "/var/run"}}
+		Expect(validateMounts(agent)).To(HaveOccurred())
+		agent.Spec.PersistentMounts[0].MountPath = gatewayMountPath + "-other"
+		Expect(validateMounts(agent)).To(Succeed())
+	})
+
 	It("blocks startup, scales down on unsupported egress and recovers when policy is restored", func() {
 		key := req.NamespacedName
 		policy := &networkingv1.NetworkPolicy{}

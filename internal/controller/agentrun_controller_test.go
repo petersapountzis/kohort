@@ -89,6 +89,19 @@ var _ = Describe("AgentRun", func() {
 		return job
 	}
 
+	It("projects the caller identity into run Pods without Kubernetes API credentials", func() {
+		agent.Spec.ServiceAccountName = "planner"
+		agent.Spec.GatewayClient = &api.GatewayClientSpec{Enabled: true}
+		pod := prepare().Spec.Template.Spec
+		Expect(pod.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+		Expect(pod.ServiceAccountName).To(Equal("planner"))
+		Expect(pod.Volumes).To(HaveLen(2))
+		token := pod.Volumes[1].Projected.Sources[0].ServiceAccountToken
+		Expect(token.Path).To(Equal("token"))
+		Expect(token.Audience).To(Equal(api.GatewayAudience))
+		Expect(token.ExpirationSeconds).To(HaveValue(Equal(int64(600))))
+	})
+
 	It("does not accept a Service or invalid parameters as a Job request", func() {
 		agent.Spec = api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/service:v1"}}
 		submit()

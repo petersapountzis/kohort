@@ -13,6 +13,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.runtime.files) || (has(self.workspace) && has(self.workspace.enabled) && !self.workspace.enabled) || self.runtime.files.all(f, f.mountPath != '/workspace')",message="disable the scratch workspace before mounting files at /workspace"
 // +kubebuilder:validation:XValidation:rule="!has(self.security) || !has(self.securityProfileRef)",message="choose either security or securityProfileRef"
 // +kubebuilder:validation:XValidation:rule="self.execution.mode != 'OnDemand' || !has(self.discovery) || (has(self.discovery.static) && !has(self.discovery.static.supportedInterfaces))",message="OnDemand discovery requires static skills without service interfaces"
+// +kubebuilder:validation:XValidation:rule="!has(self.gatewayClient) || !self.gatewayClient.enabled || (has(self.serviceAccountName) && self.serviceAccountName != 'default')",message="gateway clients require a dedicated serviceAccountName"
 // +kubebuilder:validation:XValidation:rule="!has(self.parameters) || self.execution.mode == 'OnDemand'",message="parameters require OnDemand execution"
 type AgentSpec struct {
 	// Parameters declares public, non-secret inputs to an OnDemand execution.
@@ -50,6 +51,10 @@ type AgentSpec struct {
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
+	// GatewayClient mounts credentials for the Kohort gateway when enabled.
+	// +optional
+	GatewayClient *GatewayClientSpec `json:"gatewayClient,omitempty"`
+
 	// AutomountServiceAccountToken enables Kubernetes API credentials in workload Pods.
 	// +kubebuilder:default=false
 	// +optional
@@ -71,6 +76,18 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// GatewayAudience identifies tokens intended for the Kohort gateway.
+const GatewayAudience = "kohort-gateway"
+
+// GatewayClientSpec opts the runtime into a dedicated credential projection.
+type GatewayClientSpec struct {
+	// Enabled mounts a Pod-bound token and ca.crt from the gateway-ca ConfigMap
+	// under /var/run/kohort. This does not grant permission to invoke Agents.
+	// +optional
+	// +kubebuilder:default=false
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // Parameter describes one scalar accepted by the runtime template.

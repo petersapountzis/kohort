@@ -13,10 +13,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	typedauthentication "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	typedauthorization "k8s.io/client-go/kubernetes/typed/authorization/v1"
+
+	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
 // GatewayAudience is the audience requested for projected gateway tokens.
-const GatewayAudience = "kohort-gateway"
+const GatewayAudience = api.GatewayAudience
 
 // ErrUnauthenticated indicates a missing or unacceptable caller credential.
 var ErrUnauthenticated = errors.New("invalid gateway credential")
