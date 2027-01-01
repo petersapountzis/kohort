@@ -1,5 +1,14 @@
 # kohort - AI Agent Guide
 
+## Independent feature review
+
+Before pushing or merging any feature into `main`, have another agent review
+the proposed diff, including tests, generated files and documentation.
+Give the reviewer the requirements and base revision. Resolve findings,
+explain any you decline, and have the reviewer recheck material changes.
+Run the relevant checks and report the review outcome with the commit.
+This applies to direct pushes as well as pull requests.
+
 ## Keep documentation current on main
 
 Review the documentation impact of every change headed to `main`. Include
