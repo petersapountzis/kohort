@@ -15,6 +15,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.execution.mode != 'OnDemand' || !has(self.discovery) || (has(self.discovery.static) && !has(self.discovery.static.supportedInterfaces))",message="OnDemand discovery requires static skills without service interfaces"
 // +kubebuilder:validation:XValidation:rule="!has(self.gatewayClient) || !self.gatewayClient.enabled || (has(self.serviceAccountName) && self.serviceAccountName != 'default')",message="gateway clients require a dedicated serviceAccountName"
 // +kubebuilder:validation:XValidation:rule="!has(self.parameters) || self.execution.mode == 'OnDemand'",message="parameters require OnDemand execution"
+// +kubebuilder:validation:XValidation:rule="!has(self.sandbox) || self.execution.mode == 'Service'",message="sandbox requires Service execution"
 type AgentSpec struct {
 	// Parameters declares public, non-secret inputs to an OnDemand execution.
 	// +optional
@@ -30,6 +31,11 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:default={mode:Service}
 	Execution ExecutionSpec `json:"execution,omitzero"`
+
+	// Sandbox runs this Agent image in a Kubernetes Agent Sandbox.
+	// Omit to use the standard workload controller.
+	// +optional
+	Sandbox *SandboxSpec `json:"sandbox,omitempty"`
 
 	// Discovery publishes one namespaced AgentCard with this Agent's name.
 	// +optional
@@ -76,6 +82,16 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
+}
+
+// SandboxSpec selects an existing runtime for the Agent's own sandboxed Pod.
+type SandboxSpec struct {
+	// RuntimeClassName is the cluster-provided RuntimeClass used for isolation.
+	// Kohort never falls back to the default runtime if this class is missing.
+	// +required
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	RuntimeClassName string `json:"runtimeClassName"`
 }
 
 // GatewayAudience identifies tokens intended for the Kohort gateway.
@@ -346,6 +362,7 @@ const (
 	ConditionAvailable       = "Available"
 	ConditionReady           = "Ready"
 	ConditionDeploymentReady = "DeploymentReady"
+	ConditionSandboxReady    = "SandboxReady"
 	ConditionServiceReady    = "ServiceReady"
 )
 

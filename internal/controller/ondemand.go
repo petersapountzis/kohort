@@ -41,7 +41,10 @@ func (r *AgentReconciler) drainChild(ctx context.Context, agent *api.Agent, chil
 // Switching modes drains the Service workload before removing its egress policies.
 // A namesake owned by another controller must never be deleted.
 func (r *AgentReconciler) drainService(ctx context.Context, agent *api.Agent) (bool, error) {
-	waiting := false
+	waiting, err := r.drainSandboxes(ctx, agent)
+	if err != nil {
+		return false, err
+	}
 	for _, child := range []client.Object{&corev1.Service{}, &appsv1.Deployment{}} {
 		draining, err := r.drainChild(ctx, agent, child)
 		if err != nil {
@@ -91,6 +94,7 @@ func (r *AgentReconciler) registerOnDemand(ctx context.Context, agent *api.Agent
 	agent.Status.ReadyReplicas = nil
 	conditions := &agent.Status.Conditions
 	meta.RemoveStatusCondition(conditions, api.ConditionDeploymentReady)
+	meta.RemoveStatusCondition(conditions, api.ConditionSandboxReady)
 	meta.RemoveStatusCondition(conditions, api.ConditionServiceReady)
 	for _, kind := range []string{api.ConditionReady, api.ConditionAvailable} {
 		meta.SetStatusCondition(conditions, metav1.Condition{

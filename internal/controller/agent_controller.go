@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	appsv1 "k8s.io/api/apps/v1"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
+	sandboxv1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -28,6 +30,7 @@ type AgentReconciler struct {
 	NetworkPolicyEnabled bool
 	CiliumEnabled        bool
 	ciliumAvailable      bool
+	sandboxAvailable     bool
 	APIReader            client.Reader
 }
 
@@ -43,6 +46,9 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete
 
 // +kubebuilder:rbac:groups=cilium.io,resources=ciliumnetworkpolicies,verbs=get;list;watch;create;delete
+
+// +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=node.k8s.io,resources=runtimeclasses,verbs=get
 
 // Reconcile maintains the workload and network endpoint for an active Agent.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -68,29 +74,60 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		"generation", agent.Generation,
 	)
 
-	var deployment *appsv1.Deployment
-	var deploymentErr error
+	var workload serviceWorkload
+	var workloadErr error
 	effective, err := r.resolveSecurity(ctx, &agent)
 	if err != nil {
-		deploymentErr = errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, &agent))
+		workloadErr = errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, &agent))
 	} else if err := r.reconcileEgress(ctx, effective); err != nil {
-		deploymentErr = errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
+		workloadErr = errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
 	} else {
-		deployment, deploymentErr = r.reconcileDeployment(ctx, effective)
+		workload, workloadErr = r.reconcileServiceWorkload(ctx, effective)
 	}
 	var service *corev1.Service
 	var serviceErr error
-	if deploymentErr == nil {
+	if workloadErr == nil {
 		service, serviceErr = r.reconcileService(ctx, &agent)
 	}
 	// Report partial progress even when a child failed, and preserve the retry.
 	before := agent.Status.DeepCopy()
-	setAgentStatus(&agent, deployment, service, deploymentErr, serviceErr)
+	setAgentStatus(&agent, workload, service, workloadErr, serviceErr)
 	var statusErr error
 	if !equality.Semantic.DeepEqual(*before, agent.Status) {
 		statusErr = r.Status().Update(ctx, &agent)
 	}
-	return ctrl.Result{}, errors.Join(deploymentErr, serviceErr, statusErr)
+	result := ctrl.Result{}
+	if workload.draining {
+		result.RequeueAfter = time.Second
+	}
+	return result, errors.Join(workloadErr, serviceErr, statusErr)
+}
+
+func (r *AgentReconciler) reconcileServiceWorkload(ctx context.Context, agent *agentsv1alpha1.Agent) (serviceWorkload, error) {
+	if agent.Spec.Sandbox != nil {
+		// Do not leave a non-sandboxed replica serving traffic on an opt-in.
+		waiting, err := r.drainChild(ctx, agent, &appsv1.Deployment{})
+		if err != nil || waiting {
+			return serviceWorkload{draining: waiting, message: "Draining the previous Deployment"}, err
+		}
+		if err := r.checkSandbox(ctx, agent.Spec.Sandbox); err != nil {
+			_, stopErr := r.drainSandboxes(ctx, agent)
+			return serviceWorkload{}, errors.Join(err, stopErr)
+		}
+		if err := validateMounts(agent); err != nil {
+			return serviceWorkload{}, err
+		}
+		return r.reconcileSandboxes(ctx, agent)
+	}
+	waiting, err := r.drainSandboxes(ctx, agent)
+	if err != nil || waiting {
+		return serviceWorkload{draining: waiting, message: "Draining the previous Sandboxes"}, err
+	}
+	deployment, err := r.reconcileDeployment(ctx, agent)
+	if err != nil {
+		return serviceWorkload{}, err
+	}
+	return deploymentState(deployment, ptr.Deref(agent.Spec.Replicas, 1)), nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -116,6 +153,18 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("agent")
 	if r.ciliumAvailable {
 		builder.Owns(&ciliumv2.CiliumNetworkPolicy{})
+	}
+	gvk = sandboxv1.GroupVersion.WithKind(sandboxv1.SandboxKind)
+	_, err = mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil && !meta.IsNoMatchError(err) {
+		return err
+	}
+	r.sandboxAvailable = err == nil
+	if r.sandboxAvailable {
+		if err := indexer.IndexField(context.Background(), &sandboxv1.Sandbox{}, sandboxOwnerIndex, indexSandboxOwner); err != nil {
+			return err
+		}
+		builder.Owns(&sandboxv1.Sandbox{})
 	}
 	return builder.Complete(r)
 }

@@ -152,8 +152,13 @@ func (r *AgentReconciler) stopIfRestricted(ctx context.Context, agent *api.Agent
 	return r.stopAgent(ctx, agent)
 }
 
-// stopAgent only changes scale. Applying a new template here could start an unprotected rollout.
+// Avoid applying a new template while the requested security settings are unavailable.
 func (r *AgentReconciler) stopAgent(ctx context.Context, agent *api.Agent) error {
+	_, err := r.drainSandboxes(ctx, agent)
+	return errors.Join(err, r.stopDeployment(ctx, agent))
+}
+
+func (r *AgentReconciler) stopDeployment(ctx context.Context, agent *api.Agent) error {
 	d := &appsv1.Deployment{}
 	key := client.ObjectKeyFromObject(agent)
 	if err := r.APIReader.Get(ctx, key, d); err != nil {

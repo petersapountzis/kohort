@@ -25,6 +25,21 @@ var _ = Describe("Agent API", func() {
 		}
 	})
 
+	It("requires an explicit valid RuntimeClass when sandboxing is requested", func() {
+		a := &api.Agent{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "isolated-", Namespace: metav1.NamespaceDefault},
+			Spec:       api.AgentSpec{Runtime: api.AgentRuntime{Image: "isolated:v1"}, Sandbox: &api.SandboxSpec{}},
+		}
+		for _, invalid := range []string{"", "Bad Name", "a..b", strings.Repeat("k", 254)} {
+			a.Spec.Sandbox.RuntimeClassName = invalid
+			Expect(errors.IsInvalid(k8sClient.Create(ctx, a))).To(BeTrue(), invalid)
+		}
+		a.Spec.Sandbox.RuntimeClassName = "kata-qemu"
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, a)).To(Succeed()) })
+		Expect(a.Spec.Sandbox.RuntimeClassName).To(Equal("kata-qemu"))
+	})
+
 	It("allows Agents to opt into A2A discovery and opt back out", func() {
 		a := &api.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "discovery-", Namespace: metav1.NamespaceDefault},

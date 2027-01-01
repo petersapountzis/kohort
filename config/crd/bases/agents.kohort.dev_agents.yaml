@@ -647,6 +647,21 @@ spec:
                 required:
                 - image
                 type: object
+              sandbox:
+                description: |-
+                  Sandbox runs this Agent image in a Kubernetes Agent Sandbox.
+                  Omit to use the standard workload controller.
+                properties:
+                  runtimeClassName:
+                    description: |-
+                      RuntimeClassName is the cluster-provided RuntimeClass used for isolation.
+                      Kohort never falls back to the default runtime if this class is missing.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - runtimeClassName
+                type: object
               security:
                 description: Security configures agent security inline.
                 properties:
@@ -788,6 +803,8 @@ spec:
                 && self.serviceAccountName != ''default'')'
             - message: parameters require OnDemand execution
               rule: '!has(self.parameters) || self.execution.mode == ''OnDemand'''
+            - message: sandbox requires Service execution
+              rule: '!has(self.sandbox) || self.execution.mode == ''Service'''
           status:
             description: status defines the observed state of Agent
             properties:
