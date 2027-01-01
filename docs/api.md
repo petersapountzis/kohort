@@ -25,7 +25,8 @@ credentials are required.
 
 | Field | Required | Default | Constraints |
 | --- | --- | --- | --- |
-| `spec.execution.mode` | No | `Service` | `Service` for HTTP, `OnDemand` for a finite Job per invocation |
+| `spec.execution.mode` | No | `Service` | `Service` for HTTP, `OnDemand` for a finite invocation |
+| `spec.sandbox.runtimeClassName` | No | Off | Required inside `sandbox`. Existing [RuntimeClass for Agent Sandbox](sandboxes.md#cluster-setup) |
 | `spec.discovery` | No | Off | Choose `static` or `protocol: A2A` for [discovery](#agentcard) |
 | `spec.parameters` | No | — | Up to 64 [typed inputs](on-demand.md#parameter-binding) for OnDemand |
 | `spec.runtime.args` | No | Image defaults | Ordered arguments passed to the image entrypoint |
@@ -54,7 +55,19 @@ memory settings.
 
 An OnDemand Agent needs an image that performs one task and exits. It has
 no Deployment or Service. Switching to OnDemand drains the previous Service
-workload. At zero replicas a Service Agent still has a Deployment and Service.
+workload. At zero replicas a Service Agent keeps its ClusterIP Service.
+
+### Sandboxes
+
+Set `spec.sandbox.runtimeClassName` to run the Agent image inside a
+[Kubernetes Agent Sandbox](sandboxes.md). For a Service, Kohort manages
+one Sandbox per replica and suspends them at zero replicas. For OnDemand,
+each AgentRun gets its own Sandbox. Both modes keep the Agent's storage,
+identity and security settings. OnDemand parameters work as usual.
+
+Kohort manages the entire Sandbox Pod template. Changing it replaces the
+affected Service Sandboxes. The Deployment-specific merge behavior below
+applies only to the default Service backend.
 
 ### Service workloads
 
@@ -69,7 +82,7 @@ Changing a referenced ConfigMap or
 Secret does not trigger a rollout. Restart the Deployment to refresh environment
 variables in running workloads.
 
-Kohort creates a Deployment and a ClusterIP Service for each Service Agent.
+By default, Kohort creates a Deployment and a ClusterIP Service for each Service Agent.
 It recreates either resource after deletion.
 Set the replica count, container image, and declared HTTP port on the Agent.
 Kohort restores these fields if they change directly on the Deployment.
@@ -183,22 +196,24 @@ Check that `status.observedGeneration` matches `metadata.generation` when
 inspecting a recent spec change. For OnDemand, `Ready` and `Available` indicate registration
 for new runs. A missing profile or invalid template blocks registration.
 A registered Agent can still fail at execution time, for example if its image
-cannot be pulled. In Service mode the controller reports four conditions.
+cannot be pulled. A Service reports `DeploymentReady` or `SandboxReady`
+alongside `Available`, `Ready` and `ServiceReady`.
 
 | Condition | Meaning when true |
 | --- | --- |
 | `Available` | The Service is configured and a positive requested replica count is covered by available Pods, including old revisions. |
 | `Ready` | The Service is configured and the latest rollout is complete. A completed scale to zero is Ready and unavailable. |
 | `DeploymentReady` | The Deployment controller has observed the current generation and the active, updated, ready and available counts all match the desired count. |
+| `SandboxReady` | The requested Sandboxes report current readiness, or all are suspended at zero replicas. |
 | `ServiceReady` | The owned HTTP Service is configured with a ClusterIP. |
 
-During a rollout, `Available` can stay true while `Ready` is false. The
+During a Deployment rollout, `Available` can stay true while `Ready` is false. The
 `ReadyPods` count includes ready Pods from both revisions and can exceed the
 requested count. These conditions reflect Kubernetes state. Use
 `task echo:check` to verify HTTP responses separately.
 
 `observedGeneration` tracks the Agent's own generation. Editing a referenced
-profile can change a Deployment or network policy without changing that generation.
+profile can change a workload or network policy without changing that generation.
 Check the Ready condition for `SecurityProfileUnavailable` or `EgressBlocked`
 and inspect the affected resources.
 
@@ -246,14 +261,16 @@ is an OnDemand Agent in the same namespace. Discovery is optional.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `spec.agentRef.name` | Required | Registered Agent to run |
-| `spec.expectedAgent` | Resolve during preparation | Optional `uid` and `generation` pair. Gateway requests set both. A mismatch fails with `AgentChanged` before Job creation. |
+| `spec.expectedAgent` | Resolve during preparation | Optional `uid` and `generation` pair. Gateway requests set both. A mismatch fails with `AgentChanged` before workload creation. |
 | `spec.parameters` | Empty | Up to 64 non-secret string, integer or boolean inputs |
-| `spec.timeoutSeconds` | 600 | Job active deadline from 1 to 86400 seconds |
-| `spec.ttlSecondsAfterFinished` | 300 | Retain the Job and policies for 0 to 604800 seconds after completion |
+| `spec.timeoutSeconds` | 600 | Workload deadline from 1 to 86400 seconds |
+| `spec.ttlSecondsAfterFinished` | 300 | Keep the Job or Sandbox and its policies for 0 to 604800 seconds after completion |
 
 `status.phase` is `Pending`, `Running`, `Succeeded` or `Failed`. Inspect
 `reason` and `message` for details. The status records the Agent UID and
-generation, Job name and UID, and available start and finish times.
+generation, start and finish times, and the workload identity. The default
+backend sets `status.jobName` and `status.jobUID`. Sandboxed runs pin
+`status.sandboxName` during preparation and set `status.sandboxUID` at creation.
 The run record remains until deleted.
 
 See the [generated schemas](../config/crd/bases/) for admission rules.

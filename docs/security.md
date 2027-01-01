@@ -1,7 +1,11 @@
 # Security and networking
 
-Use trusted workload images. Kohort runs Service and Job Pods. A profile
-can limit what those Pods do, but it does not provide a sandbox for untrusted code.
+Use trusted workload images. A SecurityProfile controls container settings
+and egress. To run the Agent image in a [Kubernetes Agent Sandbox](sandboxes.md),
+select a verified RuntimeClass on the Agent. Cluster administrators configure
+the isolation runtime. Restrict available classes with admission policy if a
+specific isolation level is required. A sandboxed process can still access
+its mounted credentials and files.
 
 ## Container defaults
 
@@ -46,7 +50,7 @@ token mounting disabled. The gateway uses a separate token with the
 By default, permission to create AgentRuns lets a caller invoke any OnDemand Agent in
 that namespace, including its configured ServiceAccount, mounts and credentials.
 Use namespace boundaries or admission controls to limit access. Keep write
-access to Jobs, policies, Agents and AgentCards restricted. The supplied
+access to Jobs, Sandboxes, Pods, policies, Agents and AgentCards restricted. The supplied
 AgentCard roles are read-only. Cluster administrators can still write cards.
 
 Treat parameters and defaults as public to readers of the corresponding
@@ -125,8 +129,8 @@ the usual Agent defaults. The reference resolves only in the Agent's namespace.
 Service accounts and API credential settings stay on the Agent.
 
 Editing a profile requeues every Agent referencing it. A missing, deleting or
-unreadable profile blocks startup and requests zero replicas for an existing
-Deployment. Check the Agent's Ready condition for `SecurityProfileUnavailable`.
+unreadable profile blocks startup and scales the Deployment to zero or
+removes the affected Service Sandboxes. Check the Agent's Ready condition for `SecurityProfileUnavailable`.
 Restoring the profile allows reconciliation to resume.
 
 Restrict profile write access to trusted users. Profiles are optional, so a
@@ -152,9 +156,10 @@ are additive. Another policy selecting the same Pod can grant additional access.
 `AllowAll` leaves existing cluster policies in effect. Review overlapping rules
 and test traffic on your cluster.
 
-Kohort reconciles egress before the Deployment. For restricted Agents, missing
-support or policy reconciliation errors block startup and request zero replicas
-for an existing Deployment. Check the Ready condition for `EgressBlocked`.
+Kohort reconciles egress before starting Service workloads or releasing
+AgentRuns. For restricted Agents, missing support or policy reconciliation
+errors block startup. Kohort scales an existing Deployment to zero or removes
+the affected Service Sandboxes. Check the Ready condition for `EgressBlocked`.
 Scale-down takes time. The controller can verify policy objects, but it cannot
 prove that the network plugin has applied them.
 

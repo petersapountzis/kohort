@@ -1,0 +1,25 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: sandbox-worker
+spec:
+  execution:
+    mode: OnDemand
+  sandbox:
+    runtimeClassName: kata
+  security:
+    runAsUser: 65532
+  parameters:
+    - name: message
+      type: string
+      required: true
+  runtime:
+    image: docker.io/library/busybox:1.37.0
+    args:
+      - /bin/sh
+      - -ec
+      - |
+        printf '%s\n' "$1" > /workspace/message
+        cat /workspace/message
+      - worker
+      - "${message}"

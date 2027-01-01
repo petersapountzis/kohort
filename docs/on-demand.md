@@ -1,7 +1,9 @@
 # Invoke an Agent on demand
 
 An Agent describes the program to run. Its generated AgentCard advertises
-the skills and inputs. Each AgentRun supplies values for a single Job.
+the skills and inputs. Each AgentRun supplies values for one invocation.
+Kohort creates a Job by default or a fresh [Sandbox](sandboxes.md) when
+the Agent specifies a sandbox runtime.
 
 ## From a skill to a Job
 
@@ -60,7 +62,7 @@ A required parameter cannot have a default. Omitted optional parameters
 without a default render as an empty string. Values retain their JSON
 types through validation. `120` is an integer and `"120"` is a string.
 Missing required inputs, unknown names and type mismatches fail the run
-before Job creation.
+before creating a Job or Sandbox.
 
 Kohort substitutes `${name}` once. It preserves argument boundaries and
 escapes dollar signs in rendered fields to prevent Kubernetes variable
@@ -70,14 +72,19 @@ author's control. See [run permissions](security.md#run-permissions).
 
 ## Execution and cleanup
 
-Kohort allows ten minutes for preparation. It pins the Agent identity,
+Kohort allows ten minutes for preparation. For a Job it pins the Agent identity,
 generation and egress settings, creates a suspended Job, records its UID
 and checks the requested policies before releasing it. The Job has a
 separate active deadline, `restartPolicy: Never` and `backoffLimit: 0`.
 A lost recorded Job fails the run. Design external side effects to tolerate
 duplicate execution.
 
-Read logs via `status.jobName` before the retention period ends. The run
+Sandboxed runs follow the same input and policy checks. Kohort waits for
+the upstream controller to confirm suspension before releasing the Sandbox.
+Use `status.sandboxName` to inspect the Sandbox and the run UID to select its
+Pod. See [on-demand lifecycle](sandboxes.md#on-demand-lifecycle).
+
+Read Job logs via `status.jobName` before the retention period ends. The run
 status tracks process completion. The application chooses where to store
-durable results. Deleting a run requests Job cleanup immediately. Removing
+durable results. Deleting a run requests workload cleanup immediately. Removing
 an Agent from discovery does not cancel its runs.

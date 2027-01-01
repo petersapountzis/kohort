@@ -7,7 +7,7 @@ so you can try it without credentials or a network connection to GitHub.
 
 ## Run in kind
 
-[Start the local controller](../../docs/getting-started.md#start-the-controller)
+[Start the local controller](../../docs/local-development.md#start-the-controller)
 with the current CRDs. In another terminal at the repository root, run
 
 ```sh
@@ -45,6 +45,11 @@ kohort#42: 106 changed lines (+82 -24), limit 100: large
 Add `maxLines: 120` under `spec.parameters` in the run and repeat the
 second block to see `within limit`. Delete each run with `kubectl delete "$run"`
 and remove the Agent with `kubectl delete -f examples/ondemand/agent.yaml`.
+
+To run the same reviewer in its own [Sandbox](../../docs/sandboxes.md),
+add `spec.sandbox.runtimeClassName` to the Agent before applying it. Keep
+the AgentRun unchanged. Read logs by the run UID as in the
+[sandbox example](../sandbox/README.md#on-demand-worker).
 
 ## Test locally
 

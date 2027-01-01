@@ -1,0 +1,9 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: AgentRun
+metadata:
+  generateName: sandbox-worker-
+spec:
+  agentRef:
+    name: sandbox-worker
+  parameters:
+    message: "Hello from a fresh workspace"

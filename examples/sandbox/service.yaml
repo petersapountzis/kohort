@@ -1,0 +1,18 @@
+apiVersion: agents.kohort.dev/v1alpha1
+kind: Agent
+metadata:
+  name: sandbox-http
+spec:
+  sandbox:
+    runtimeClassName: kata
+  security:
+    runAsUser: 65532
+  runtime:
+    image: docker.io/library/busybox:1.37.0
+    args:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /workspace/site
+        printf 'Hello from %s\n' "$(hostname)" > /workspace/site/index.html
+        exec httpd -f -p 8080 -h /workspace/site

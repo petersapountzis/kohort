@@ -47,7 +47,7 @@ HTTP returns `202 Accepted` with a receipt like the following.
 {"name":"run-8vd96","uid":"e412c387-5885-4a87-a879-1ea947e95edf"}
 ```
 
-The receipt confirms submission. The controller creates and tracks the Job
+The receipt confirms submission. The controller tracks the Job or [Sandbox](sandboxes.md)
 asynchronously. Inspect the [run status](on-demand.md) through Kubernetes.
 The gateway has no status or result endpoint yet. Repeating an invocation
 can create another run. If submission times out, check for an existing run

@@ -24,6 +24,12 @@ The check sends 20 requests through the Service and prints counts by Pod.
 skill and parameter defaults on an AgentCard, submit a pull request ID
 and inspect the Job logs. The example uses offline data.
 
+## Kubernetes Agent Sandbox
+
+[Run the HTTP Service and one-off worker](sandbox/README.md) using the
+cluster's sandbox runtime. Both examples use public images and write to
+`/workspace` inside the Agent container.
+
 ## Gateway and MCP
 
 [Run the Planner example](gateway/README.md) to search AgentCards, inspect
