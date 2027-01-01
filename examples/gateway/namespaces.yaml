@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kohort-gateway-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kohort-gateway-demo
+  labels:
+    agents.kohort.dev/invocation-policy: enforced

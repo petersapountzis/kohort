@@ -24,6 +24,12 @@ The check sends 20 requests through the Service and prints counts by Pod.
 skill and parameter defaults on an AgentCard, submit a pull request ID
 and inspect the Job logs. The example uses offline data.
 
+## Gateway and MCP
+
+[Run the Planner example](gateway/README.md) to search AgentCards, inspect
+public parameters and invoke an on-demand Agent over authenticated HTTPS.
+The example uses an existing kind cluster.
+
 ## A2A text statistics
 
 The [text statistics agent](a2a/server.py) uses the Python A2A SDK

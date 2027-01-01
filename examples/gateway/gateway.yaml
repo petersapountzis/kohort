@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: kohort-gateway-system
+spec:
+  selector:
+    matchLabels:
+      app: kohort-gateway
+  template:
+    metadata:
+      labels:
+        app: kohort-gateway
+    spec:
+      serviceAccountName: gateway
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: kohort-gateway:dev
+          imagePullPolicy: Never
+          args:
+            - --namespace=kohort-gateway-demo
+            - --tls-cert-file=/tls/tls.crt
+            - --tls-private-key-file=/tls/tls.key
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              port: https
+              path: /readyz
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: gateway-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: kohort-gateway-system
+spec:
+  selector:
+    app: kohort-gateway
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

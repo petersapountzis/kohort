@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway
+  namespace: kohort-gateway-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kohort-gateway-demo-reviews
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: gateway
+    namespace: kohort-gateway-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: serve-catalog
+  namespace: kohort-gateway-demo
+rules:
+  - apiGroups: ["agents.kohort.dev"]
+    resources: ["agentcards"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["agents.kohort.dev"]
+    resources: ["agents"]
+    verbs: ["get"]
+  - apiGroups: ["agents.kohort.dev"]
+    resources: ["agentruns"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: serve-catalog
+  namespace: kohort-gateway-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: serve-catalog
+subjects:
+  - kind: ServiceAccount
+    name: gateway
+    namespace: kohort-gateway-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: planner
+  namespace: kohort-gateway-demo
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: invoke-pr-size
+  namespace: kohort-gateway-demo
+rules:
+  - apiGroups: ["agents.kohort.dev"]
+    resources: ["agents"]
+    resourceNames: ["pr-size"]
+    verbs: ["invoke"]
+---
+# Planner needs permission for the gateway's SubjectAccessReview.
+# The gateway also needs permission when admission checks its AgentRun.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: invoke-pr-size
+  namespace: kohort-gateway-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: invoke-pr-size
+subjects:
+  - kind: ServiceAccount
+    name: planner
+    namespace: kohort-gateway-demo
+  - kind: ServiceAccount
+    name: gateway
+    namespace: kohort-gateway-system

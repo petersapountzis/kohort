@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: planner
+  namespace: kohort-gateway-demo
+spec:
+  serviceAccountName: planner
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: planner
+      # Reuse the example's Python interpreter to run check.py via kubectl exec.
+      image: kohort-pr-size:v1
+      imagePullPolicy: Never
+      command: ["python", "-B", "-c", "import time; time.sleep(86400)"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: gateway
+          mountPath: /var/run/kohort
+          readOnly: true
+  volumes:
+    - name: gateway
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: kohort-gateway
+              expirationSeconds: 600
+              path: token
+          - configMap:
+              name: gateway-ca
