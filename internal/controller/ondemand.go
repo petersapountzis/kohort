@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -18,28 +17,37 @@ import (
 	"github.com/petersapountzis/kohort/internal/parameters"
 )
 
+// Delete only the version whose controller reference we verified, and keep
+// the owner visible until Kubernetes has drained its dependent Pods.
+func (r *AgentReconciler) deleteForeground(ctx context.Context, child client.Object) error {
+	uid, version := child.GetUID(), child.GetResourceVersion()
+	guard := client.Preconditions{UID: &uid, ResourceVersion: &version}
+	return client.IgnoreNotFound(r.Delete(ctx, child, guard, client.PropagationPolicy(metav1.DeletePropagationForeground)))
+}
+
+func (r *AgentReconciler) drainChild(ctx context.Context, agent *api.Agent, child client.Object) (bool, error) {
+	if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(agent), child); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(child, agent) {
+		return false, nil
+	}
+	if child.GetDeletionTimestamp() != nil {
+		return true, nil
+	}
+	return true, r.deleteForeground(ctx, child)
+}
+
 // Switching modes drains the Service workload before removing its egress policies.
 // A namesake owned by another controller must never be deleted.
 func (r *AgentReconciler) drainService(ctx context.Context, agent *api.Agent) (bool, error) {
-	key := client.ObjectKeyFromObject(agent)
 	waiting := false
 	for _, child := range []client.Object{&corev1.Service{}, &appsv1.Deployment{}} {
-		if err := r.APIReader.Get(ctx, key, child); apierrors.IsNotFound(err) {
-			continue
-		} else if err != nil {
+		draining, err := r.drainChild(ctx, agent, child)
+		if err != nil {
 			return false, err
 		}
-		if !metav1.IsControlledBy(child, agent) {
-			continue
-		}
-		waiting = true
-		if child.GetDeletionTimestamp() == nil {
-			uid, version := child.GetUID(), child.GetResourceVersion()
-			guard := client.Preconditions{UID: &uid, ResourceVersion: &version}
-			if err := r.Delete(ctx, child, guard, client.PropagationPolicy(metav1.DeletePropagationForeground)); client.IgnoreNotFound(err) != nil {
-				return false, err
-			}
-		}
+		waiting = waiting || draining
 	}
 	if waiting {
 		return true, nil

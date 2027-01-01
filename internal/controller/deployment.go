@@ -87,7 +87,21 @@ func agentSecurityContext(spec *agentsv1alpha1.SecuritySpec) *coreapply.Security
 	return security
 }
 
-// workloadPodSpec shares security, identity and storage between Services and Jobs.
+// renderPodSpec uses the same apply configuration as Deployments for resources
+// that embed a concrete PodSpec instead of an apply configuration.
+func renderPodSpec(
+	agent *agentsv1alpha1.Agent, container *coreapply.ContainerApplyConfiguration, restart corev1.RestartPolicy,
+) (corev1.PodSpec, error) {
+	var spec corev1.PodSpec
+	data, err := json.Marshal(workloadPodSpec(agent, container).WithRestartPolicy(restart))
+	if err != nil {
+		return spec, err
+	}
+	err = json.Unmarshal(data, &spec)
+	return spec, err
+}
+
+// workloadPodSpec shares security, identity and storage across workload types.
 func workloadPodSpec(agent *agentsv1alpha1.Agent, container *coreapply.ContainerApplyConfiguration) *coreapply.PodSpecApplyConfiguration {
 	container.WithSecurityContext(agentSecurityContext(agent.Spec.Security))
 

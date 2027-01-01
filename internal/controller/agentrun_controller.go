@@ -246,15 +246,10 @@ func (r *AgentRunReconciler) startOrMonitor(ctx context.Context, run *api.AgentR
 }
 
 func (r *AgentRunReconciler) stopJob(ctx context.Context, run *api.AgentRun, job *batchv1.Job, reason, message string) (ctrl.Result, error) {
-	if err := r.deleteJob(ctx, job); err != nil {
+	if err := r.Workloads.deleteForeground(ctx, job); err != nil {
 		return ctrl.Result{}, err
 	}
 	return finishRun(run, api.RunFailed, reason, message)
-}
-
-func (r *AgentRunReconciler) deleteJob(ctx context.Context, job *batchv1.Job) error {
-	guard := client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}
-	return client.IgnoreNotFound(r.Workloads.Delete(ctx, job, guard, client.PropagationPolicy(metav1.DeletePropagationForeground)))
 }
 
 func (r *AgentRunReconciler) cleanup(ctx context.Context, run *api.AgentRun) (ctrl.Result, error) {
@@ -274,7 +269,7 @@ func (r *AgentRunReconciler) cleanup(ctx context.Context, run *api.AgentRun) (ct
 	}
 	if err == nil && (run.Status.JobUID == "" || job.UID == run.Status.JobUID) && metav1.IsControlledBy(job, run) {
 		if job.DeletionTimestamp.IsZero() {
-			if err := r.deleteJob(ctx, job); err != nil {
+			if err := r.Workloads.deleteForeground(ctx, job); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -324,33 +319,34 @@ func runLabels(run *api.AgentRun) map[string]string {
 	return map[string]string{runLabel: string(run.UID)}
 }
 
-func jobForRun(run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (*batchv1.Job, error) {
-	pod := workloadPodSpec(agent, workloadContainer(*runtime)).WithRestartPolicy(corev1.RestartPolicyNever)
-	data, err := json.Marshal(pod)
-	if err != nil {
-		return nil, err
-	}
-	var spec corev1.PodSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
-		return nil, err
-	}
-
+func runMetadata(run *api.AgentRun, agent *api.Agent) (metav1.ObjectMeta, error) {
 	snapshot := runSnapshot{AgentUID: agent.UID, Generation: agent.Generation, Egress: serviceTarget(agent).egress}
 	encoded, err := json.Marshal(snapshot)
 	if err != nil {
-		return nil, err
+		return metav1.ObjectMeta{}, err
 	}
 	owner := metav1.NewControllerRef(run, api.SchemeGroupVersion.WithKind("AgentRun"))
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: run.Namespace, Name: policyKey(run).Name, Labels: runLabels(run),
-			Annotations:     map[string]string{snapshotKey: string(encoded)},
-			OwnerReferences: []metav1.OwnerReference{*owner},
-		},
+	return metav1.ObjectMeta{
+		Namespace: run.Namespace, Name: policyKey(run).Name, Labels: runLabels(run),
+		Annotations:     map[string]string{snapshotKey: string(encoded)},
+		OwnerReferences: []metav1.OwnerReference{*owner},
+	}, nil
+}
+
+func jobForRun(run *api.AgentRun, agent *api.Agent, runtime *api.AgentRuntime) (*batchv1.Job, error) {
+	spec, err := renderPodSpec(agent, workloadContainer(*runtime), corev1.RestartPolicyNever)
+	if err != nil {
+		return nil, err
+	}
+	metadata, err := runMetadata(run, agent)
+	if err != nil {
+		return nil, err
+	}
+	return &batchv1.Job{
+		ObjectMeta: metadata,
 		Spec: batchv1.JobSpec{
 			Suspend: new(true), BackoffLimit: new(int32(0)), ActiveDeadlineSeconds: new(run.Spec.TimeoutSeconds),
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: runLabels(run)}, Spec: spec},
 		},
-	}
-	return job, nil
+	}, nil
 }
