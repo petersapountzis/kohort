@@ -229,6 +229,9 @@ Kohort reports resolved URLs in `status.supportedInterfaces`.
 input contract, including defaults. Check `status.executionMode` and the
 `Available` condition before invoking. Catalog visibility grants no permissions.
 
+The optional [gateway](gateway.md) exposes permitted cards over HTTP and MCP.
+Call `search_agents` to find a skill and `describe_agent` to read its inputs.
+
 Kohort owns the card, repairs changes and removes it when discovery is disabled.
 Edit the Agent to change its card. The supplied card roles are read-only.
 When upgrading from manual cards, move the definition to the Agent and remove

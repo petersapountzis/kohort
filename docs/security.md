@@ -37,6 +37,10 @@ Users who can create or edit Agents can select any ServiceAccount in the
 namespace unless admission policy restricts that choice. Only grant those
 permissions to users trusted to run workloads under those identities.
 
+For [gateway clients](gateway.md#discovery-and-permissions), leave automatic
+token mounting disabled. The gateway uses a separate token with the
+`kohort-gateway` audience.
+
 ## Run permissions
 
 By default, permission to create AgentRuns lets a caller invoke any OnDemand Agent in

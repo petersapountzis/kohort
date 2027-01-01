@@ -5,7 +5,7 @@ Deploy a kohort of agents from your own container images. Keep an HTTP
 service running or start a Job for each request. Publish skills for discovery
 and share security policies across agents.
 
-[Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
+[Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway and MCP](docs/gateway.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
 
 ## The API
 
@@ -20,6 +20,8 @@ Kohort provides four namespaced resources in `agents.kohort.dev/v1alpha1`.
 
 Try the [on-demand PR size check](examples/ondemand/README.md) to discover
 an Agent before it has a Pod, pass it a pull request ID and read the result.
+In the [MCP walkthrough](examples/gateway/README.md), a Planner Agent finds
+that reviewer by skill and invokes it through the optional gateway.
 
 The following example uses Cilium. For a first run without Cilium, start with
 the [HTTP quickstart](docs/getting-started.md).
