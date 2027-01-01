@@ -31,3 +31,8 @@ go.work
 
 # Local notes
 /.notes/
+
+# MkDocs output and environment
+/site/
+/tools/docs/.venv/
+/tools/docs/__pycache__/

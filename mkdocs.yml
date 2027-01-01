@@ -1,0 +1,80 @@
+site_name: Kohort
+site_description: Deploy, discover and invoke containerized agents on Kubernetes.
+site_url: https://petersapountzis.github.io/kohort/
+repo_url: https://github.com/petersapountzis/kohort
+repo_name: petersapountzis/kohort
+edit_uri: ''
+strict: true
+hooks: [tools/docs/reference.py]
+watch: [config/crd/bases, charts]
+theme:
+  name: material
+  icon:
+    logo: material/hexagon-multiple-outline
+    repo: fontawesome/brands/github
+  palette:
+    - scheme: default
+      primary: blue grey
+      accent: teal
+      toggle: {icon: material/weather-night, name: Switch to dark mode}
+    - scheme: slate
+      primary: blue grey
+      accent: teal
+      toggle: {icon: material/weather-sunny, name: Switch to light mode}
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.indexes
+    - navigation.footer
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+    - search.suggest
+plugins: [search]
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.inlinehilite
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+nav:
+  - Overview: index.md
+  - Getting started:
+      - Install and upgrade: install.md
+      - Your first agent: getting-started.md
+      - Install the gateway: install-gateway.md
+  - Concepts:
+      - Architecture and execution: architecture.md
+      - Discovery and A2A: discovery.md
+      - Identity and access: access.md
+  - Guides:
+      - On-demand execution: on-demand.md
+      - MCP and HTTP gateway: gateway.md
+      - Security and network policies: security.md
+      - Workspaces and storage: storage.md
+      - Sandboxed execution: sandboxes.md
+      - Verify a release: release-security.md
+  - Reference:
+      - API overview: api.md
+      - Agent: reference/agent.md
+      - AgentRun: reference/agentrun.md
+      - AgentCard: reference/agentcard.md
+      - SecurityProfile: reference/securityprofile.md
+      - Helm values: reference/helm.md
+  - Development:
+      - Local development: local-development.md
+      - Contributing: contributing.md
+  - Versions:
+      - versions/index.md

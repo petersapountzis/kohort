@@ -4,7 +4,7 @@ Kohort is a Kubernetes operator for deploying, discovering and invoking
 containerized agents. Define an agent once, publish its skills and use
 Kubernetes RBAC to control which workloads can invoke it through the gateway.
 
-[Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway](docs/gateway.md) · [Security](docs/security.md) · [Examples](examples/README.md)
+[Documentation](https://petersapountzis.github.io/kohort/) · [Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway](docs/gateway.md) · [Security](docs/security.md) · [Examples](examples/README.md)
 
 ## Execution and discovery
 

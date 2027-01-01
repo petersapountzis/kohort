@@ -121,3 +121,12 @@ tasks:
     cmds:
       - mkdir -p bin/charts
       - helm package charts/kohort charts/kohort-gateway --destination bin/charts
+
+  docs:build:
+    desc: Build and validate the documentation in site/
+    cmds:
+      - uv run --project tools/docs --locked mkdocs build --strict
+  docs:serve:
+    desc: Preview documentation with live reload
+    cmds:
+      - uv run --project tools/docs --locked mkdocs serve
