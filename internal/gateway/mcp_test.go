@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/gomega"
 
@@ -27,8 +28,19 @@ func TestMCPOverHTTPS(t *testing.T) {
 	a, c := example(demoAgent)
 	a.Spec.Parameters[0].Type = "integer"
 	c.Spec.Parameters[0].Type = a.Spec.Parameters[0].Type
-	allowed := permissions{demoAgent: true}
-	gw := fixture(t, allowed, a, c)
+	// Both execution modes can advertise the same skill. A Service's internal
+	// address must stay private even when its card is visible.
+	service, runtimeCard := example("review-service")
+	service.Spec.Execution.Mode = api.ExecutionService
+	service.Spec.Discovery = &api.DiscoverySpec{Protocol: "A2A"}
+	service.Spec.Parameters, service.Spec.Runtime.Args = nil, nil
+	runtimeCard.Spec.Parameters = nil
+	runtimeCard.Annotations["agents.kohort.dev/card-source"] = "A2A"
+	runtimeCard.Status.ExecutionMode = api.ExecutionService
+	const endpoint = "http://review-service.team-a.svc.cluster.local/"
+	runtimeCard.Status.SupportedInterfaces = []a2a.AgentInterface{{URL: endpoint}}
+	allowed := permissions{demoAgent: true, service.Name: true}
+	gw := fixture(t, allowed, a, c, service, runtimeCard)
 	handler := gw.Handler()
 	g.Expect(request(handler, http.MethodPost, "/mcp", "", func(r *http.Request) { r.Header.Del("Authorization") }).Code).To(Equal(401))
 	g.Expect(request(handler, http.MethodPost, "/mcp", "", func(r *http.Request) { r.Header.Set("Origin", "https://other.invalid") }).Code).To(Equal(403))
@@ -60,7 +72,19 @@ func TestMCPOverHTTPS(t *testing.T) {
 		}
 		return text
 	}
-	g.Expect(call(searchTool, `{"tag":"review"}`, false)).To(ContainSubstring(demoAgent))
+	found := call(searchTool, `{"tag":"review"}`, false)
+	g.Expect(found).NotTo(ContainSubstring(endpoint))
+	var matches results
+	g.Expect(json.Unmarshal([]byte(found), &matches)).To(Succeed())
+	g.Expect(matches.Agents).To(Equal([]summary{
+		{Name: demoAgent, ExecutionMode: api.ExecutionOnDemand, Available: true, Skills: c.Spec.Skills[:1]},
+		{Name: service.Name, ExecutionMode: api.ExecutionService, Available: true, Skills: runtimeCard.Spec.Skills[:1]},
+	}))
+	const serviceLookup = `{"name":"review-service"}`
+	g.Expect(call(describeTool, serviceLookup, false)).NotTo(ContainSubstring(endpoint))
+	g.Expect(call(invokeTool, serviceLookup, true)).To(Equal(errUnsupported.Error()))
+	delete(allowed, service.Name)
+	call(describeTool, serviceLookup, true)
 	g.Expect(call(searchTool, `{"skill":"other"}`, false)).To(MatchJSON(`{"agents":[]}`))
 	const lookup = `{"name":"pr-size"}`
 	g.Expect(call(describeTool, lookup, false)).To(ContainSubstring(demoInput))
