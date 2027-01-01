@@ -187,6 +187,7 @@ var _ = Describe("Sandbox Services", func() {
 				g.Expect(old.Finalizers).To(ContainElement(metav1.FinalizerDeleteDependents))
 				g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
 			})
+			Expect(k8sClient.Get(ctx, key, &networkingv1.NetworkPolicy{})).To(Succeed())
 			old.Finalizers = nil
 			Expect(k8sClient.Update(ctx, &old)).To(Succeed())
 		}
@@ -197,11 +198,39 @@ var _ = Describe("Sandbox Services", func() {
 			g.Expect(replacement.UID).NotTo(Equal(original.UID))
 			g.Expect(replacement.Spec.PodTemplate.Spec.Containers[0].Image).To(Equal(a.Spec.Runtime.Image))
 		})
-		patchAgent(func(spec *api.AgentSpec) { spec.Sandbox = nil })
+		patchAgent(func(spec *api.AgentSpec) {
+			spec.Sandbox = nil
+			spec.Security = nil
+		})
 		finishDrain()
 		wait(func(g Gomega) {
 			boxes(g, 0)
 			g.Expect(k8sClient.Get(ctx, key, &appsv1.Deployment{})).To(Succeed())
+			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &networkingv1.NetworkPolicy{}))).To(BeTrue())
+		})
+
+		// Switching in the other direction must preserve the Deployment's
+		// restrictions until the old Pods have left, too.
+		patchAgent(func(spec *api.AgentSpec) {
+			spec.Security = &api.SecuritySpec{Egress: &api.EgressSpec{Mode: api.EgressDenyAll}}
+		})
+		wait(func(g Gomega) { g.Expect(k8sClient.Get(ctx, key, &networkingv1.NetworkPolicy{})).To(Succeed()) })
+		patchAgent(func(spec *api.AgentSpec) {
+			spec.Security = nil
+			spec.Sandbox = &api.SandboxSpec{RuntimeClassName: runtimeClass}
+		})
+		var previous appsv1.Deployment
+		wait(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, &previous)).To(Succeed())
+			g.Expect(previous.DeletionTimestamp).NotTo(BeNil())
+			g.Expect(k8sClient.Get(ctx, key, &networkingv1.NetworkPolicy{})).To(Succeed())
+			boxes(g, 0)
+		})
+		previous.Finalizers = nil
+		Expect(k8sClient.Update(ctx, &previous)).To(Succeed())
+		wait(func(g Gomega) {
+			boxes(g, 1)
+			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &networkingv1.NetworkPolicy{}))).To(BeTrue())
 		})
 	})
 

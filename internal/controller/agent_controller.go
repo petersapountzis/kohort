@@ -74,16 +74,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		"generation", agent.Generation,
 	)
 
-	var workload serviceWorkload
-	var workloadErr error
-	effective, err := r.resolveSecurity(ctx, &agent)
-	if err != nil {
-		workloadErr = errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, &agent))
-	} else if err := r.reconcileEgress(ctx, effective); err != nil {
-		workloadErr = errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
-	} else {
-		workload, workloadErr = r.reconcileServiceWorkload(ctx, effective)
-	}
+	workload, workloadErr := r.reconcileServiceWorkload(ctx, &agent)
 	var service *corev1.Service
 	var serviceErr error
 	if workloadErr == nil {
@@ -104,26 +95,34 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 }
 
 func (r *AgentReconciler) reconcileServiceWorkload(ctx context.Context, agent *agentsv1alpha1.Agent) (serviceWorkload, error) {
+	// A change of backend may also relax egress. Keep the old policies until
+	// the previous controller and its Pods have finished foreground deletion.
 	if agent.Spec.Sandbox != nil {
-		// Do not leave a non-sandboxed replica serving traffic on an opt-in.
-		waiting, err := r.drainChild(ctx, agent, &appsv1.Deployment{})
-		if err != nil || waiting {
+		if waiting, err := r.drainChild(ctx, agent, &appsv1.Deployment{}); err != nil || waiting {
 			return serviceWorkload{draining: waiting, message: "Draining the previous Deployment"}, err
 		}
-		if err := r.checkSandbox(ctx, agent.Spec.Sandbox); err != nil {
+	} else if waiting, err := r.drainSandboxes(ctx, agent); err != nil || waiting {
+		return serviceWorkload{draining: waiting, message: "Draining the previous Sandboxes"}, err
+	}
+
+	effective, err := r.resolveSecurity(ctx, agent)
+	if err != nil {
+		return serviceWorkload{}, errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, agent))
+	}
+	if err := r.reconcileEgress(ctx, effective); err != nil {
+		return serviceWorkload{}, errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
+	}
+	if effective.Spec.Sandbox != nil {
+		if err := r.checkSandbox(ctx, effective.Spec.Sandbox); err != nil {
 			_, stopErr := r.drainSandboxes(ctx, agent)
 			return serviceWorkload{}, errors.Join(err, stopErr)
 		}
-		if err := validateMounts(agent); err != nil {
+		if err := validateMounts(effective); err != nil {
 			return serviceWorkload{}, err
 		}
-		return r.reconcileSandboxes(ctx, agent)
+		return r.reconcileSandboxes(ctx, effective)
 	}
-	waiting, err := r.drainSandboxes(ctx, agent)
-	if err != nil || waiting {
-		return serviceWorkload{draining: waiting, message: "Draining the previous Sandboxes"}, err
-	}
-	deployment, err := r.reconcileDeployment(ctx, agent)
+	deployment, err := r.reconcileDeployment(ctx, effective)
 	if err != nil {
 		return serviceWorkload{}, err
 	}
