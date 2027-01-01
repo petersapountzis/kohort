@@ -260,12 +260,33 @@ type PersistentMount struct {
 	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
+// FileItem maps a key to a file inside a read-only projected directory.
+type FileItem struct {
+	// Key must exist in the referenced Secret or ConfigMap.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +required
+	Key string `json:"key"`
+
+	// Path is relative to the mount directory. Each component must be a clean filename.
+	// +kubebuilder:validation:MaxLength=4096
+	// +kubebuilder:validation:Pattern=`^([.]?[^./\x00][^/\x00]*/)*[.]?[^./\x00][^/\x00]*$`
+	// +required
+	Path string `json:"path"`
+}
+
 // FileSource names an existing object in the Agent's namespace.
 type FileSource struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +required
 	Name string `json:"name"`
+
+	// Items selects required keys and their output paths. Omit to project all keys.
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +optional
+	Items []FileItem `json:"items,omitzero"`
 }
 
 // FileProjection selects one source in an ordered projection.
@@ -280,7 +301,7 @@ type FileProjection struct {
 	SecretRef *FileSource `json:"secretRef,omitempty"`
 }
 
-// FileMount projects all keys into one read-only directory.
+// FileMount projects the selected files into one read-only directory.
 // +kubebuilder:validation:XValidation:rule="has(self.sources) ? !(has(self.configMapRef) || has(self.secretRef)) : has(self.configMapRef) != has(self.secretRef)",message="choose exactly one of configMapRef, secretRef or sources"
 type FileMount struct {
 	// MountPath is a unique absolute directory path in the agent container.
@@ -297,7 +318,8 @@ type FileMount struct {
 	// +optional
 	SecretRef *FileSource `json:"secretRef,omitempty"`
 
-	// Sources are projected in order. Later sources override earlier filenames.
+	// Sources are projected in order. Explicit item paths must be unique.
+	// For unfiltered sources, later sources override earlier filenames.
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
 	// +optional

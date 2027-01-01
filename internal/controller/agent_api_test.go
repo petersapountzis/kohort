@@ -14,6 +14,13 @@ import (
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
+const (
+	testCredentialsDir   = "/run/credentials"
+	testCredentialSecret = "reviewer-credentials"
+	testCredentialKey    = "access-token"
+	testTokenFile        = "token"
+)
+
 var _ = Describe("Agent API", func() {
 	It("rejects names that cannot be used for the Agent Service", func() {
 		for _, name := range []string{"bad.name", "1agent", strings.Repeat("a", 64)} {
@@ -224,6 +231,9 @@ var _ = Describe("Agent API", func() {
 	configSource := &api.FileSource{Name: "agent-settings"}
 	secretSource := &api.FileSource{Name: "credentials"}
 	configMount := api.FileMount{MountPath: configDir, ConfigMapRef: configSource}
+	selected := func(items ...api.FileItem) api.FileMount {
+		return api.FileMount{MountPath: testCredentialsDir, SecretRef: &api.FileSource{Name: secretSource.Name, Items: items}}
+	}
 	DescribeTable("validates read-only file mounts", func(valid bool, files ...api.FileMount) {
 		a := &api.Agent{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "files-", Namespace: metav1.NamespaceDefault},
@@ -240,6 +250,17 @@ var _ = Describe("Agent API", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(a.Spec.Runtime.Files).To(Equal(files))
 	},
+		Entry("accepts a selected key in a subdirectory", true, selected(api.FileItem{Key: ".token", Path: "github/.token"})),
+		Entry("rejects an explicitly empty selection", false, selected([]api.FileItem{}...)),
+		Entry("rejects an empty key", false, selected(api.FileItem{Path: testTokenFile})),
+		Entry("rejects a key with a separator", false, selected(api.FileItem{Key: "creds/token", Path: testTokenFile})),
+		Entry("rejects an empty output path", false, selected(api.FileItem{Key: testTokenFile})),
+		Entry("rejects an absolute output path", false, selected(api.FileItem{Key: testTokenFile, Path: "/token"})),
+		Entry("rejects parent segments in output paths", false, selected(api.FileItem{Key: testTokenFile, Path: "auth/../token"})),
+		Entry("rejects dot segments in output paths", false, selected(api.FileItem{Key: testTokenFile, Path: "./token"})),
+		Entry("rejects empty segments in output paths", false, selected(api.FileItem{Key: testTokenFile, Path: "a//b"})),
+		Entry("rejects reserved output paths", false, selected(api.FileItem{Key: testTokenFile, Path: "..data/token"})),
+		Entry("rejects null bytes in output paths", false, selected(api.FileItem{Key: testTokenFile, Path: "a\x00b"})),
 		Entry("accepts ordered projections", true, api.FileMount{MountPath: configDir, Sources: []api.FileProjection{
 			{SecretRef: secretSource}, {ConfigMapRef: configSource},
 		}}),

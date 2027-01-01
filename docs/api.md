@@ -123,9 +123,16 @@ that support the expected number of simultaneous mounts.
 ### Configuration files
 
 Use `spec.runtime.files` to mount existing ConfigMaps and Secrets from the
-Agent's namespace. Each key becomes a file in the specified directory.
-Use `configMapRef` or `secretRef` for a single source, or list multiple
-sources in the order Kubernetes should project them.
+Agent's namespace. Use `configMapRef` or `secretRef` for a single source,
+or list multiple sources in projection order. Every mount is read-only.
+
+**Upgrade before using `items`.** This field is unavailable in `v0.1.0-alpha.1`.
+Upgrade the Agent CRD and finish rolling out the matching controller first.
+An older CRD can discard the selection, and an older controller can mount
+every key. Use strict validation and check the rendered Pod template before
+using real credentials. For a source install, set `image.repository` and
+`image.tag` to a matching build as described in the
+[chart guide](https://github.com/petersapountzis/kohort/blob/main/charts/kohort/README.md#installing-from-a-source-checkout).
 
 ```yaml
 spec:
@@ -140,15 +147,40 @@ spec:
               name: overrides
       - mountPath: /run/credentials
         secretRef:
-          name: agent-credentials
+          name: reviewer-github
+          items:
+            - key: access-token
+              path: github/token
 ```
 
-If both ConfigMaps contain `settings.json`, the file comes from `overrides`.
-The last source wins regardless of its type. A Secret mount exposes every
-key in that Secret to the agent container. Use a dedicated Secret and a
-separate directory for credentials to avoid accidental overrides.
+The Agent sees only `access-token` from this Secret, at
+`/run/credentials/github/token`. Use `items` on either kind of reference,
+including inside `sources`. Each entry requires a key and a relative file
+path beneath the mount. Absolute paths, empty segments and traversal are
+invalid. Replace the list as a unit. An empty list is rejected. **Omitting
+`items` exposes all keys**, including keys added later.
 
-All referenced objects must exist for the Pod to mount the directory.
+Explicit output paths must be unique within each mount, even across
+sources. A file cannot also be a directory. Keep each path within 4096
+bytes and each component within 255 bytes. If Kohort detects conflicting
+paths during reconciliation, it blocks new runs and stops the affected
+Service workload until corrected. If Kubernetes rejects the edit at admission,
+the previous Agent definition stays in effect.
+
+Kohort cannot check the filenames of unfiltered sources. If both unfiltered
+ConfigMaps contain `settings.json`, the file comes from `overrides`.
+Use distinct output paths and a dedicated Secret per credential boundary.
+The [credential policy](security.md#restrict-credentials-on-agents) grants
+access by object name. An author with `use` can select other keys in that
+object.
+
+A missing object or selected key prevents a new Pod from mounting the volume.
+During a [stalled Deployment rollout](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment),
+old Pods can retain broader access. To narrow access without overlap, set the
+Service Agent's `spec.replicas` to zero and wait for its Pods to terminate
+before changing the selection and scaling back up. Existing runs keep their
+original selection.
+
 Kubernetes refreshes projected files asynchronously. Applications can reopen
 the files to read new contents. Kohort does not read the objects or trigger
 a rollout when their data changes.

@@ -530,13 +530,39 @@ spec:
                     description: Files mounts ConfigMaps and Secrets in read-only
                       directories.
                     items:
-                      description: FileMount projects all keys into one read-only
-                        directory.
+                      description: FileMount projects the selected files into one
+                        read-only directory.
                       properties:
                         configMapRef:
                           description: ConfigMapRef is shorthand for a single ConfigMap
                             projection.
                           properties:
+                            items:
+                              description: Items selects required keys and their output
+                                paths. Omit to project all keys.
+                              items:
+                                description: FileItem maps a key to a file inside
+                                  a read-only projected directory.
+                                properties:
+                                  key:
+                                    description: Key must exist in the referenced
+                                      Secret or ConfigMap.
+                                    maxLength: 253
+                                    pattern: ^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                    type: string
+                                  path:
+                                    description: Path is relative to the mount directory.
+                                      Each component must be a clean filename.
+                                    maxLength: 4096
+                                    pattern: ^([.]?[^./\x00][^/\x00]*/)*[.]?[^./\x00][^/\x00]*$
+                                    type: string
+                                required:
+                                - key
+                                - path
+                                type: object
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
                             name:
                               maxLength: 253
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -554,6 +580,32 @@ spec:
                           description: SecretRef is shorthand for a single Secret
                             projection.
                           properties:
+                            items:
+                              description: Items selects required keys and their output
+                                paths. Omit to project all keys.
+                              items:
+                                description: FileItem maps a key to a file inside
+                                  a read-only projected directory.
+                                properties:
+                                  key:
+                                    description: Key must exist in the referenced
+                                      Secret or ConfigMap.
+                                    maxLength: 253
+                                    pattern: ^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                    type: string
+                                  path:
+                                    description: Path is relative to the mount directory.
+                                      Each component must be a clean filename.
+                                    maxLength: 4096
+                                    pattern: ^([.]?[^./\x00][^/\x00]*/)*[.]?[^./\x00][^/\x00]*$
+                                    type: string
+                                required:
+                                - key
+                                - path
+                                type: object
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
                             name:
                               maxLength: 253
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -562,8 +614,9 @@ spec:
                           - name
                           type: object
                         sources:
-                          description: Sources are projected in order. Later sources
-                            override earlier filenames.
+                          description: |-
+                            Sources are projected in order. Explicit item paths must be unique.
+                            For unfiltered sources, later sources override earlier filenames.
                           items:
                             description: FileProjection selects one source in an ordered
                               projection.
@@ -571,6 +624,33 @@ spec:
                               configMapRef:
                                 description: ConfigMapRef supplies configuration files.
                                 properties:
+                                  items:
+                                    description: Items selects required keys and their
+                                      output paths. Omit to project all keys.
+                                    items:
+                                      description: FileItem maps a key to a file inside
+                                        a read-only projected directory.
+                                      properties:
+                                        key:
+                                          description: Key must exist in the referenced
+                                            Secret or ConfigMap.
+                                          maxLength: 253
+                                          pattern: ^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                          type: string
+                                        path:
+                                          description: Path is relative to the mount
+                                            directory. Each component must be a clean
+                                            filename.
+                                          maxLength: 4096
+                                          pattern: ^([.]?[^./\x00][^/\x00]*/)*[.]?[^./\x00][^/\x00]*$
+                                          type: string
+                                      required:
+                                      - key
+                                      - path
+                                      type: object
+                                    minItems: 1
+                                    type: array
+                                    x-kubernetes-list-type: atomic
                                   name:
                                     maxLength: 253
                                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -581,6 +661,33 @@ spec:
                               secretRef:
                                 description: SecretRef supplies credential files.
                                 properties:
+                                  items:
+                                    description: Items selects required keys and their
+                                      output paths. Omit to project all keys.
+                                    items:
+                                      description: FileItem maps a key to a file inside
+                                        a read-only projected directory.
+                                      properties:
+                                        key:
+                                          description: Key must exist in the referenced
+                                            Secret or ConfigMap.
+                                          maxLength: 253
+                                          pattern: ^[.]?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                          type: string
+                                        path:
+                                          description: Path is relative to the mount
+                                            directory. Each component must be a clean
+                                            filename.
+                                          maxLength: 4096
+                                          pattern: ^([.]?[^./\x00][^/\x00]*/)*[.]?[^./\x00][^/\x00]*$
+                                          type: string
+                                      required:
+                                      - key
+                                      - path
+                                      type: object
+                                    minItems: 1
+                                    type: array
+                                    x-kubernetes-list-type: atomic
                                   name:
                                     maxLength: 253
                                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$

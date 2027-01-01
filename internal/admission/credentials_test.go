@@ -70,7 +70,7 @@ func TestAgentCredentials(t *testing.T) {
 			{MountPath: "/run/keys", SecretRef: &api.FileSource{Name: allowed[2]}},
 			{MountPath: "/run/mixed", Sources: []api.FileProjection{
 				{ConfigMapRef: &api.FileSource{Name: "config"}},
-				{SecretRef: &api.FileSource{Name: allowed[3]}},
+				{SecretRef: &api.FileSource{Name: allowed[3], Items: []api.FileItem{{Key: "access", Path: "github/token"}}}},
 			}},
 		}
 		change := []func(*api.AgentRuntime){

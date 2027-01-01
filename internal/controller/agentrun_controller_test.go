@@ -72,6 +72,25 @@ var _ = Describe("AgentRun", func() {
 		})
 	}
 
+	selectedCredential := func() api.FileMount {
+		return api.FileMount{MountPath: testCredentialsDir, SecretRef: &api.FileSource{
+			Name: testCredentialSecret, Items: []api.FileItem{{Key: testCredentialKey, Path: testTokenFile}},
+		}}
+	}
+	expectSelectedCredential := func(pod corev1.PodSpec) {
+		GinkgoHelper()
+		Expect(pod.Volumes).To(HaveLen(2))
+		v := pod.Volumes[1]
+		Expect(v.Projected.Sources).To(HaveLen(1))
+		ref := v.Projected.Sources[0].Secret
+		Expect(ref.Name).To(Equal(testCredentialSecret))
+		Expect(ref.Items).To(Equal([]corev1.KeyToPath{{Key: testCredentialKey, Path: testTokenFile}}))
+		Expect(ref.Optional).To(BeNil())
+		Expect(pod.Containers[0].VolumeMounts).To(ContainElement(corev1.VolumeMount{
+			Name: v.Name, MountPath: testCredentialsDir, ReadOnly: true,
+		}))
+	}
+
 	Context("with a Sandbox", func() {
 		BeforeEach(func() {
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "sandbox-runs-"}}
@@ -123,6 +142,11 @@ var _ = Describe("AgentRun", func() {
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &batchv1.Job{}))).To(BeTrue())
 			return box
 		}
+
+		It("passes only the selected credential to the Sandbox", func() {
+			agent.Spec.Runtime.Files = []api.FileMount{selectedCredential()}
+			expectSelectedCredential(prepareBox().Spec.PodTemplate.Spec)
+		})
 
 		It("uses the rendered image and parameters, gates release on egress, and retains logs after success", func() {
 			box := prepareBox()
@@ -257,6 +281,11 @@ var _ = Describe("AgentRun", func() {
 		Expect(*job.Spec.Suspend).To(BeTrue())
 		return job
 	}
+
+	It("passes only the selected credential to the Job", func() {
+		agent.Spec.Runtime.Files = []api.FileMount{selectedCredential()}
+		expectSelectedCredential(prepare().Spec.Template.Spec)
+	})
 
 	It("projects the caller identity into run Pods without Kubernetes API credentials", func() {
 		agent.Spec.ServiceAccountName = "planner"

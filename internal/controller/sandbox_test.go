@@ -128,6 +128,26 @@ var _ = Describe("Sandbox Services", func() {
 		expectRegistration(true)
 	})
 
+	It("drains a Service Sandbox when its selected file paths conflict", func() {
+		a.Spec.Runtime.Files = []api.FileMount{mixedMount("username", testTokenFile)}
+		startSandboxAgents(key.Namespace)
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		wait(func(g Gomega) {
+			box := boxes(g, 1)[0]
+			g.Expect(box.Spec.PodTemplate.Spec.Volumes[1].Projected.Sources[1].Secret.Items).To(HaveLen(1))
+		})
+		patchAgent(func(spec *api.AgentSpec) {
+			spec.Runtime.Files = []api.FileMount{mixedMount(testTokenFile, testTokenFile)}
+		})
+		wait(func(g Gomega) {
+			box := boxes(g, 1)[0]
+			g.Expect(box.DeletionTimestamp).NotTo(BeNil())
+			g.Expect(box.Finalizers).To(ContainElement(metav1.FinalizerDeleteDependents))
+			g.Expect(k8sClient.Get(ctx, key, a)).To(Succeed())
+			g.Expect(meta.IsStatusConditionFalse(a.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		})
+	})
+
 	It("maps each ready replica to the shared Service and pauses Pods at zero", func() {
 		startSandboxAgents(key.Namespace)
 		a.Spec.Replicas = new(int32(2))

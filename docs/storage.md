@@ -25,5 +25,7 @@ how writers coordinate before sharing a workspace.
 ## Supply configuration
 
 Use [read-only file mounts](api.md#configuration-files) for ConfigMaps
-and Secrets. Keep credentials out of run parameters. Code running inside
-the agent container can read the files mounted for it.
+and Secrets. Select individual keys with `items` on a compatible controller
+and CRD. Omit it only when the Agent should see all keys. Keep credentials
+out of run parameters. Code in the container can read its mounted files.
+[Restrict which credentials Agent authors can use](security.md#restrict-credentials-on-agents).

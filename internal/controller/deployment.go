@@ -174,25 +174,35 @@ func addStorage(pod *coreapply.PodSpecApplyConfiguration, container *coreapply.C
 	}
 }
 
+func fileSources(file agentsv1alpha1.FileMount) []agentsv1alpha1.FileProjection {
+	if len(file.Sources) > 0 {
+		return file.Sources
+	}
+	return []agentsv1alpha1.FileProjection{{ConfigMapRef: file.ConfigMapRef, SecretRef: file.SecretRef}}
+}
+
+func projectedItems(source *agentsv1alpha1.FileSource) []*coreapply.KeyToPathApplyConfiguration {
+	items := make([]*coreapply.KeyToPathApplyConfiguration, len(source.Items))
+	for i, item := range source.Items {
+		items[i] = coreapply.KeyToPath().WithKey(item.Key).WithPath(item.Path)
+	}
+	return items
+}
+
 func addFileMounts(
 	pod *coreapply.PodSpecApplyConfiguration,
 	container *coreapply.ContainerApplyConfiguration,
 	files []agentsv1alpha1.FileMount,
 ) {
 	for _, file := range files {
-		sources := file.Sources
-		if len(sources) == 0 {
-			sources = []agentsv1alpha1.FileProjection{{ConfigMapRef: file.ConfigMapRef, SecretRef: file.SecretRef}}
-		}
-
-		// Preserve declaration order because later sources win filename collisions.
+		// Preserve the override order of unfiltered sources.
 		projected := coreapply.ProjectedVolumeSource()
-		for _, source := range sources {
+		for _, source := range fileSources(file) {
 			projection := coreapply.VolumeProjection()
 			if ref := source.ConfigMapRef; ref != nil {
-				projection.WithConfigMap(coreapply.ConfigMapProjection().WithName(ref.Name))
+				projection.WithConfigMap(coreapply.ConfigMapProjection().WithName(ref.Name).WithItems(projectedItems(ref)...))
 			} else if ref := source.SecretRef; ref != nil {
-				projection.WithSecret(coreapply.SecretProjection().WithName(ref.Name))
+				projection.WithSecret(coreapply.SecretProjection().WithName(ref.Name).WithItems(projectedItems(ref)...))
 			}
 			projected.WithSources(projection)
 		}
@@ -355,9 +365,6 @@ func (r *AgentReconciler) finishDeploymentCreation(ctx context.Context, d *appsv
 }
 
 func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agentsv1alpha1.Agent) (*appsv1.Deployment, error) {
-	if err := validateMounts(agent); err != nil {
-		return nil, err
-	}
 	key := client.ObjectKeyFromObject(agent)
 	existing := &appsv1.Deployment{}
 	desired := deploymentForAgent(agent)
@@ -401,7 +408,51 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *agents
 	return applied, nil
 }
 
+// Check only declared paths. Discovering unfiltered keys would require reading
+// the referenced Secrets or ConfigMaps.
+func validateFileItems(file agentsv1alpha1.FileMount) error {
+	paths := sets.New[string]()
+	for _, source := range fileSources(file) {
+		ref := source.SecretRef
+		if ref == nil {
+			ref = source.ConfigMapRef
+		}
+		if ref == nil || (ref.Items != nil && len(ref.Items) == 0) {
+			return fmt.Errorf("missing file source or empty items")
+		}
+		for _, item := range ref.Items {
+			if paths.Has(item.Path) {
+				return fmt.Errorf("duplicate output path %q", item.Path)
+			}
+			paths.Insert(item.Path)
+		}
+	}
+	// The kubelet's atomic writer limits bytes. CRD maxLength counts characters.
+	for _, name := range sets.List(paths) {
+		if len(name) > 4096 {
+			return fmt.Errorf("output path exceeds 4096 bytes")
+		}
+		end := 0
+		for segment := range strings.SplitSeq(name, "/") {
+			if len(segment) > 255 {
+				return fmt.Errorf("output path component exceeds 255 bytes")
+			}
+			end += len(segment)
+			if end < len(name) && paths.Has(name[:end]) {
+				return fmt.Errorf("output path %q is both a file and a directory", name[:end])
+			}
+			end++
+		}
+	}
+	return nil
+}
+
 func validateMounts(agent *agentsv1alpha1.Agent) error {
+	for _, file := range agent.Spec.Runtime.Files {
+		if err := validateFileItems(file); err != nil {
+			return fmt.Errorf("file mount %q: %w", file.MountPath, err)
+		}
+	}
 	// A user mount must not mask the token or its trust root.
 	if c := agent.Spec.GatewayClient; c != nil && c.Enabled {
 		overlaps := func(path string) bool {

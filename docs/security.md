@@ -113,7 +113,9 @@ and gateway need no Secret API access for this feature. Treat `use` plus
 Agent write access as sensitive as reading the credential because authors
 control the code that consumes it.
 
-Secret files are read-only. Give the token itself only the permissions the
+Secret files are read-only. [Select only the keys the workload needs](api.md#configuration-files).
+Authorization applies to the entire Secret. Store keys that require different
+permissions in separate Secrets. Give the token itself only the permissions the
 workload needs. A read-only file can contain a token with write access.
 
 Review existing Agents before opting in. Revoking a grant affects future

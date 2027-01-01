@@ -110,6 +110,10 @@ func (r *AgentReconciler) reconcileServiceWorkload(ctx context.Context, agent *a
 	if err != nil {
 		return serviceWorkload{}, errors.Join(errProfileUnavailable, err, r.stopAgent(ctx, agent))
 	}
+	// Do not leave a previous, potentially broader credential projection running.
+	if err := validateMounts(effective); err != nil {
+		return serviceWorkload{}, errors.Join(err, r.stopAgent(ctx, agent))
+	}
 	if err := r.reconcileEgress(ctx, effective); err != nil {
 		return serviceWorkload{}, errors.Join(errEgressBlocked, err, r.stopIfRestricted(ctx, effective))
 	}
@@ -117,9 +121,6 @@ func (r *AgentReconciler) reconcileServiceWorkload(ctx context.Context, agent *a
 		if err := r.checkSandbox(ctx, effective.Spec.Sandbox); err != nil {
 			_, stopErr := r.drainSandboxes(ctx, agent)
 			return serviceWorkload{}, errors.Join(err, stopErr)
-		}
-		if err := validateMounts(effective); err != nil {
-			return serviceWorkload{}, err
 		}
 		return r.reconcileSandboxes(ctx, effective)
 	}

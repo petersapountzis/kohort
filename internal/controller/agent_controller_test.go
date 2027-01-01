@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"strings"
+
 	ciliumv2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,6 +20,16 @@ import (
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
+
+func mixedMount(configPath, credentialPath string) api.FileMount {
+	return api.FileMount{
+		MountPath: testCredentialsDir,
+		Sources: []api.FileProjection{
+			{ConfigMapRef: &api.FileSource{Name: "configuration", Items: []api.FileItem{{Key: "user", Path: configPath}}}},
+			{SecretRef: &api.FileSource{Name: testCredentialSecret, Items: []api.FileItem{{Key: testCredentialKey, Path: credentialPath}}}},
+		},
+	}
+}
 
 var _ = Describe("Agent controller", func() {
 	var agent *api.Agent
@@ -338,6 +350,91 @@ var _ = Describe("Agent controller", func() {
 		}
 	})
 
+	It("validates selected files per mount, including byte limits and directory conflicts", func() {
+		file := mixedMount("auth/user", "auth/key")
+		other := file
+		other.MountPath = "/etc/other"
+		agent.Spec.Runtime.Files = []api.FileMount{file, other}
+		Expect(validateMounts(agent)).To(Succeed())
+		Expect(validateFileItems(mixedMount("auth", "auth/key"))).To(MatchError(ContainSubstring("both a file and a directory")))
+		Expect(validateFileItems(mixedMount("auth/key", "auth"))).To(HaveOccurred())
+		Expect(validateFileItems(mixedMount("auth", "auth-2/key"))).To(Succeed())
+		Expect(validateFileItems(mixedMount("a", strings.Repeat("a", 255)))).To(Succeed())
+		Expect(validateFileItems(mixedMount("a", strings.Repeat("é", 128)))).To(MatchError(ContainSubstring("255 bytes")))
+		long := strings.Repeat(strings.Repeat("é", 127)+"/", 17) + "key"
+		Expect(validateFileItems(mixedMount("a", long))).To(MatchError(ContainSubstring("4096 bytes")))
+		ref := file.Sources[1].SecretRef
+		ref.Items = append(ref.Items, ref.Items[0])
+		Expect(validateFileItems(api.FileMount{SecretRef: ref})).To(MatchError(ContainSubstring("duplicate output path")))
+		ref.Items = []api.FileItem{}
+		Expect(validateFileItems(api.FileMount{SecretRef: ref})).To(HaveOccurred())
+	})
+
+	It("stops a broader Service projection on invalid selection and recovers after correction", func() {
+		reconcileFiles := func(file api.FileMount) error {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+			agent.Spec.Runtime.Files = []api.FileMount{file}
+			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			return err
+		}
+		d := &appsv1.Deployment{}
+		Expect(reconcileFiles(api.FileMount{MountPath: testCredentialsDir, SecretRef: &api.FileSource{Name: testCredentialSecret}})).To(Succeed())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		Expect(reconcileFiles(mixedMount(testTokenFile, testTokenFile))).To(MatchError(ContainSubstring("duplicate output path")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(BeZero()))
+		Expect(reconcileFiles(mixedMount("username", testTokenFile))).To(Succeed())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, d)).To(Succeed())
+		Expect(d.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+		Expect(d.Spec.Template.Spec.Volumes[1].Projected.Sources[1].Secret.Items).To(HaveLen(1))
+	})
+
+	It("blocks OnDemand registration for duplicate output paths across sources", func() {
+		agent.Spec.Execution.Mode = api.ExecutionOnDemand
+		agent.Spec.Runtime.Files = []api.FileMount{mixedMount(testTokenFile, testTokenFile)}
+		Expect(k8sClient.Update(ctx, agent)).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(MatchError(ContainSubstring("duplicate output path")))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, agent)).To(Succeed())
+		Expect(meta.IsStatusConditionFalse(agent.Status.Conditions, api.ConditionReady)).To(BeTrue())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, api.ConditionReady).Reason).To(Equal("RegistrationBlocked"))
+	})
+
+	It("replaces selected keys without retaining a removed credential", func() {
+		const tokenPath = "github/token"
+		config := &api.FileSource{Name: "settings", Items: []api.FileItem{{Key: "base", Path: "app.yaml"}}}
+		secret := &api.FileSource{Name: testCredentialSecret, Items: []api.FileItem{
+			{Key: testTokenFile, Path: tokenPath},
+			{Key: "signature", Path: "github/signature"},
+		}}
+		agent.Spec.Runtime.Files = []api.FileMount{{
+			MountPath: testCredentialsDir,
+			Sources:   []api.FileProjection{{ConfigMapRef: config}, {SecretRef: secret}},
+		}}
+		projections := func() []corev1.VolumeProjection {
+			GinkgoHelper()
+			d, err := r.reconcileDeployment(ctx, agent)
+			Expect(err).NotTo(HaveOccurred())
+			pod := d.Spec.Template.Spec
+			Expect(pod.Containers[0].VolumeMounts).To(ContainElement(corev1.VolumeMount{
+				Name: pod.Volumes[1].Name, MountPath: testCredentialsDir, ReadOnly: true,
+			}))
+			return pod.Volumes[1].Projected.Sources
+		}
+		initial := projections()
+		Expect(initial[0].ConfigMap.Items).To(Equal([]corev1.KeyToPath{{Key: "base", Path: "app.yaml"}}))
+		Expect(initial[1].Secret.Items).To(Equal([]corev1.KeyToPath{
+			{Key: testTokenFile, Path: tokenPath}, {Key: "signature", Path: "github/signature"},
+		}))
+		secret.Items = secret.Items[:1]
+		Expect(projections()[1].Secret.Items).To(Equal([]corev1.KeyToPath{{Key: testTokenFile, Path: tokenPath}}))
+		secret.Items = nil
+		Expect(projections()[1].Secret.Items).To(BeEmpty())
+	})
+
 	It("projects files read-only in order and prunes removed mounts", func() {
 		config := &api.FileSource{Name: "defaults"}
 		secret := &api.FileSource{Name: "overrides"}
@@ -369,10 +466,11 @@ var _ = Describe("Agent controller", func() {
 		Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
 
 		agent.Spec.PersistentMounts = []api.PersistentMount{{ClaimName: "conflicting", MountPath: dir}}
-		_, err = r.reconcileDeployment(ctx, agent)
+		_, err = r.reconcileServiceWorkload(ctx, agent)
 		Expect(err).To(MatchError(ContainSubstring("both runtime.files and persistentMounts")))
 		Expect(k8sClient.Get(ctx, req.NamespacedName, again)).To(Succeed())
-		Expect(again.ResourceVersion).To(Equal(d.ResourceVersion))
+		Expect(*again.Spec.Replicas).To(BeZero())
+		Expect(again.Spec.Template).To(Equal(d.Spec.Template))
 		agent.Spec.PersistentMounts = nil
 		agent.Spec.Runtime.Files = nil
 		d, err = r.reconcileDeployment(ctx, agent)
