@@ -28,6 +28,9 @@ Kubernetes may warn that `invoke` is a custom verb.
 
 ## Keep access paths separate
 
+- **Agent authors** choose the workload identity and credentials. Opt into
+  the [credential policy](security.md#restrict-credentials-on-agents) to
+  check `use` permission on each selected ServiceAccount and Secret.
 - **Gateway clients** need the [projected credential and CA](gateway.md#discovery-and-permissions).
   The gateway creates runs using its own identity.
 - **Direct AgentRun creators** can submit work to all on-demand agents in a

@@ -21,7 +21,17 @@ import (
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-func TestAgentRunInvoke(t *testing.T) {
+const (
+	updateVerb = "update"
+	username   = "submitter"
+	protected  = "engineering"
+	unlabelled = "sandbox"
+	timeout    = 10 * time.Second
+	interval   = 100 * time.Millisecond
+)
+
+func setupPolicy(t *testing.T, filename, label string, rules []rbacv1.PolicyRule) (client.Client, client.Client) {
+	t.Helper()
 	g := NewWithT(t)
 	ctx := t.Context()
 	env := &envtest.Environment{
@@ -38,13 +48,12 @@ func TestAgentRunInvoke(t *testing.T) {
 	g.Expect(api.AddToScheme(options.Scheme)).To(Succeed())
 	admin, err := client.New(cfg, options)
 	g.Expect(err).NotTo(HaveOccurred())
-	const username = "submitter"
 	user, err := env.AddUser(envtest.User{Name: username}, nil)
 	g.Expect(err).NotTo(HaveOccurred())
 	caller, err := client.New(user.Config(), options)
 	g.Expect(err).NotTo(HaveOccurred())
 
-	data, err := os.ReadFile("../../config/admission/agentrun-invoke.yaml")
+	data, err := os.ReadFile("../../config/admission/" + filename)
 	g.Expect(err).NotTo(HaveOccurred())
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
 	for _, obj := range []client.Object{&admissionv1.ValidatingAdmissionPolicy{}, &admissionv1.ValidatingAdmissionPolicyBinding{}} {
@@ -52,23 +61,16 @@ func TestAgentRunInvoke(t *testing.T) {
 		g.Expect(admin.Create(ctx, obj)).To(Succeed())
 	}
 
-	const protected = "engineering"
-	const unlabelled = "sandbox"
-	const reviewer = "reviewer"
-	group := []string{api.SchemeGroupVersion.Group}
 	for _, namespace := range []string{protected, unlabelled} {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 		if namespace == protected {
-			ns.Labels = map[string]string{"agents.kohort.dev/invocation-policy": "enforced"}
+			ns.Labels = map[string]string{"agents.kohort.dev/" + label: "enforced"}
 		}
 		g.Expect(admin.Create(ctx, ns)).To(Succeed())
 		metadata := metav1.ObjectMeta{Name: username, Namespace: namespace}
 		g.Expect(admin.Create(ctx, &rbacv1.Role{
 			ObjectMeta: metadata,
-			Rules: []rbacv1.PolicyRule{
-				{APIGroups: group, Resources: []string{"agentruns"}, Verbs: []string{"create"}},
-				{APIGroups: group, Resources: []string{"agentruns/status"}, Verbs: []string{"update"}},
-			},
+			Rules:      rules,
 		})).To(Succeed())
 		g.Expect(admin.Create(ctx, &rbacv1.RoleBinding{
 			ObjectMeta: metadata,
@@ -77,6 +79,19 @@ func TestAgentRunInvoke(t *testing.T) {
 		})).To(Succeed())
 	}
 
+	return admin, caller
+}
+
+func TestAgentRunInvoke(t *testing.T) {
+	g := NewWithT(t)
+	ctx := t.Context()
+	const reviewer = "reviewer"
+	group := []string{api.SchemeGroupVersion.Group}
+	admin, caller := setupPolicy(t, "agentrun-invoke.yaml", "invocation-policy", []rbacv1.PolicyRule{
+		{APIGroups: group, Resources: []string{"agentruns"}, Verbs: []string{"create"}},
+		{APIGroups: group, Resources: []string{"agentruns/status"}, Verbs: []string{updateVerb}},
+	})
+
 	run := func(namespace, target string) *api.AgentRun {
 		return &api.AgentRun{
 			ObjectMeta: metav1.ObjectMeta{Name: "sample", Namespace: namespace},
@@ -84,8 +99,6 @@ func TestAgentRunInvoke(t *testing.T) {
 		}
 	}
 	// Wait for RBAC and admission caches without creating a run during propagation.
-	const timeout = 10 * time.Second
-	const interval = 100 * time.Millisecond
 	g.Eventually(func() error {
 		return caller.Create(ctx, run(protected, reviewer), client.DryRunAll)
 	}, timeout, interval).Should(MatchError(ContainSubstring("Missing invoke permission")))
