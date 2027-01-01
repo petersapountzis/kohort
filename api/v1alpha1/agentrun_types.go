@@ -7,11 +7,27 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// AgentRevision identifies one version of an Agent definition.
+type AgentRevision struct {
+	// +required
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MinLength=1
+	UID types.UID `json:"uid"`
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	Generation int64 `json:"generation"`
+}
+
 // AgentRunSpec requests one execution. Submit a new run to change the task.
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a submitted AgentRun is immutable"
 type AgentRunSpec struct {
 	// +required
 	AgentRef AgentReference `json:"agentRef"`
+
+	// ExpectedAgent binds the request to the Agent checked by the caller.
+	// Omit to resolve the latest definition when preparing the Job.
+	// +optional
+	ExpectedAgent *AgentRevision `json:"expectedAgent,omitempty"`
 
 	// Parameters contains non-secret invocation values keyed by Agent parameter name.
 	// +optional

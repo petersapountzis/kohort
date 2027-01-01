@@ -10,6 +10,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	kjson "sigs.k8s.io/json"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
@@ -86,9 +87,13 @@ func (g *Gateway) invoke(ctx context.Context, user authenticationv1.UserInfo, na
 	}
 	run := &api.AgentRun{
 		ObjectMeta: metav1.ObjectMeta{Namespace: g.namespace, GenerateName: "run-"},
-		Spec:       api.AgentRunSpec{AgentRef: api.AgentReference{Name: agent.Name}, Parameters: values},
+		Spec: api.AgentRunSpec{
+			AgentRef: api.AgentReference{Name: agent.Name}, Parameters: values,
+			ExpectedAgent: &api.AgentRevision{UID: agent.UID, Generation: agent.Generation},
+		},
 	}
-	if err := g.live.Create(ctx, run); err != nil {
+	// Reject API servers that would silently drop the revision guard.
+	if err := g.live.Create(ctx, run, client.FieldValidation(metav1.FieldValidationStrict)); err != nil {
 		return receipt{}, errSubmission
 	}
 	return receipt{Name: run.Name, UID: run.UID}, nil

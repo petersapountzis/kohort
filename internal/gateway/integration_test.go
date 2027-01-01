@@ -137,6 +137,7 @@ func TestGatewayKubernetes(t *testing.T) {
 	g.Expect(gw.live.Get(ctx, client.ObjectKey{Name: result.Name, Namespace: demoNamespace}, &run)).To(Succeed())
 	g.Expect(run.UID).To(Equal(result.UID))
 	g.Expect(run.Spec.AgentRef.Name).To(Equal(demoAgent))
+	g.Expect(run.Spec.ExpectedAgent).To(Equal(&api.AgentRevision{UID: agent.UID, Generation: agent.Generation}))
 	g.Expect(kube.Delete(ctx, binding)).To(Succeed())
 	g.Eventually(describe, 5*time.Second).Should(MatchError(errForbidden))
 	g.Expect(search()).To(BeEmpty())

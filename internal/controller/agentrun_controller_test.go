@@ -102,6 +102,29 @@ var _ = Describe("AgentRun", func() {
 		Expect(token.ExpirationSeconds).To(HaveValue(Equal(int64(600))))
 	})
 
+	DescribeTable("rejects a different Agent revision before allocating a Job", func(replaced bool) {
+		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, agent)).To(Succeed()) })
+		expected := &api.AgentRevision{UID: agent.UID, Generation: agent.Generation}
+		if replaced {
+			expected.UID = "previous-uid"
+		} else {
+			expected.Generation++
+		}
+		run.Spec.AgentRef.Name = agent.Name
+		run.Spec.ExpectedAgent = expected
+		Expect(k8sClient.Create(ctx, run)).To(Succeed())
+		step()
+		Expect(run.Status.Reason).To(Equal("AgentChanged"))
+		Expect(run.Status.Phase).To(Equal(api.RunFailed))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, policyKey(run), &batchv1.Job{}))).To(BeTrue())
+		step()
+		Expect(k8sClient.Delete(ctx, run)).To(Succeed())
+	},
+		Entry("after deletion and recreation", true),
+		Entry("after an in-place update", false),
+	)
+
 	It("does not accept a Service or invalid parameters as a Job request", func() {
 		agent.Spec = api.AgentSpec{Runtime: api.AgentRuntime{Image: "example.invalid/service:v1"}}
 		submit()

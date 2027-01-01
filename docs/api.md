@@ -243,6 +243,7 @@ is an OnDemand Agent in the same namespace. Discovery is optional.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `spec.agentRef.name` | Required | Registered Agent to run |
+| `spec.expectedAgent` | Resolve during preparation | Optional `uid` and `generation` pair. Gateway requests set both. A mismatch fails with `AgentChanged` before Job creation. |
 | `spec.parameters` | Empty | Up to 64 non-secret string, integer or boolean inputs |
 | `spec.timeoutSeconds` | 600 | Job active deadline from 1 to 86400 seconds |
 | `spec.ttlSecondsAfterFinished` | 300 | Retain the Job and policies for 0 to 604800 seconds after completion |

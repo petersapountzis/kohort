@@ -141,6 +141,9 @@ func (r *AgentRunReconciler) prepare(ctx context.Context, run *api.AgentRun) (ct
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if expected := run.Spec.ExpectedAgent; expected != nil && (expected.UID != agent.UID || expected.Generation != agent.Generation) {
+		return finishRun(run, api.RunFailed, "AgentChanged", "Agent identity or generation changed before Job creation")
+	}
 	if agent.Spec.Execution.Mode != api.ExecutionOnDemand {
 		return finishRun(run, api.RunFailed, "InvalidMode", "AgentRun requires an OnDemand Agent")
 	}
