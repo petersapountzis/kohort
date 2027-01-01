@@ -26,6 +26,7 @@ func identity(ctx context.Context) authenticationv1.UserInfo {
 // Handler serves authenticated machine clients. Browser origins are not supported.
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/mcp", g.mcpHandler())
 	mux.HandleFunc("GET /v1/agents", g.listHTTP)
 	mux.HandleFunc("GET /v1/agents/{name}", g.describeHTTP)
 	mux.HandleFunc("POST /v1/agents/{name}/invoke", g.invokeHTTP)
