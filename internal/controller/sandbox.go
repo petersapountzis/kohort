@@ -15,11 +15,28 @@ import (
 	"k8s.io/utils/ptr"
 	sandboxv1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/petersapountzis/kohort/api/v1alpha1"
 )
 
-const sandboxOwnerIndex = "metadata.agentControllerUID"
+const (
+	sandboxOwnerIndex = "metadata.agentControllerUID"
+	runtimeClassIndex = "spec.sandbox.runtimeClassName"
+)
+
+func indexRuntimeClass(obj client.Object) []string {
+	spec := obj.(*api.Agent).Spec.Sandbox
+	if spec == nil {
+		return nil
+	}
+	return []string{spec.RuntimeClassName}
+}
+
+// RuntimeClasses are cluster scoped. Consumers can be in any namespace.
+func (r *AgentReconciler) agentsForRuntimeClass(ctx context.Context, class client.Object) []reconcile.Request {
+	return r.matchingAgents(ctx, client.MatchingFields{runtimeClassIndex: class.GetName()})
+}
 
 var errSandboxUnavailable = errors.New("sandbox unavailable")
 

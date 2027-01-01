@@ -27,7 +27,7 @@ func testRuntimeClass() string {
 	GinkgoHelper()
 	class := &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{GenerateName: "test-kata-"}, Handler: "kata"}
 	Expect(k8sClient.Create(ctx, class)).To(Succeed())
-	DeferCleanup(func() { Expect(k8sClient.Delete(ctx, class)).To(Succeed()) })
+	DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, class))).To(Succeed()) })
 	return class.Name
 }
 
@@ -102,6 +102,29 @@ var _ = Describe("Sandbox Services", func() {
 		Expect(k8sClient.Get(ctx, key, a)).To(Succeed())
 		Expect(meta.FindStatusCondition(a.Status.Conditions, api.ConditionReady).Reason).To(Equal("SandboxUnavailable"))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
+	})
+
+	It("withdraws and restores registration when the referenced RuntimeClass changes", func() {
+		startSandboxAgents(key.Namespace)
+		a.Spec.Execution.Mode = api.ExecutionOnDemand
+		Expect(k8sClient.Create(ctx, a)).To(Succeed())
+		generation := a.Generation
+		expectRegistration := func(available bool) {
+			GinkgoHelper()
+			wait(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, a)).To(Succeed())
+				g.Expect(a.Generation).To(Equal(generation))
+				g.Expect(a.Status.ObservedGeneration).To(Equal(generation))
+				g.Expect(meta.IsStatusConditionTrue(a.Status.Conditions, api.ConditionAvailable)).To(Equal(available))
+				boxes(g, 0)
+			})
+		}
+		expectRegistration(true)
+		class := &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: a.Spec.Sandbox.RuntimeClassName}, Handler: "kata"}
+		Expect(k8sClient.Delete(ctx, class)).To(Succeed())
+		expectRegistration(false)
+		Expect(k8sClient.Create(ctx, class)).To(Succeed())
+		expectRegistration(true)
 	})
 
 	It("maps each ready replica to the shared Service and pauses Pods at zero", func() {

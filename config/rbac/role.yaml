@@ -121,3 +121,5 @@ rules:
   - runtimeclasses
   verbs:
   - get
+  - list
+  - watch

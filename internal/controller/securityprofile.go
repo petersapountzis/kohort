@@ -46,11 +46,13 @@ func indexProfileReference(obj client.Object) []string {
 }
 
 func (r *AgentReconciler) agentsForProfile(ctx context.Context, profile client.Object) []reconcile.Request {
+	return r.matchingAgents(ctx, client.MatchingFields{profileIndex: profile.GetName()}, client.InNamespace(profile.GetNamespace()))
+}
+
+func (r *AgentReconciler) matchingAgents(ctx context.Context, match client.MatchingFields, scope ...client.ListOption) []reconcile.Request {
 	var agents api.AgentList
-	namespace := client.InNamespace(profile.GetNamespace())
-	match := client.MatchingFields{profileIndex: profile.GetName()}
-	if err := r.List(ctx, &agents, namespace, match); err != nil {
-		logf.FromContext(ctx).Error(err, "Could not list Agents for SecurityProfile", "profile", client.ObjectKeyFromObject(profile))
+	if err := r.List(ctx, &agents, append(scope, match)...); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list Agents for referenced resource", "fields", match)
 		return nil
 	}
 	requests := make([]reconcile.Request, 0, len(agents.Items))

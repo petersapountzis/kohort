@@ -9,6 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	nodev1 "k8s.io/api/node/v1"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -48,7 +49,7 @@ type AgentReconciler struct {
 // +kubebuilder:rbac:groups=cilium.io,resources=ciliumnetworkpolicies,verbs=get;list;watch;create;delete
 
 // +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch;create;patch;delete
-// +kubebuilder:rbac:groups=node.k8s.io,resources=runtimeclasses,verbs=get
+// +kubebuilder:rbac:groups=node.k8s.io,resources=runtimeclasses,verbs=get;list;watch
 
 // Reconcile maintains the workload and network endpoint for an active Agent.
 func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -163,7 +164,11 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		if err := indexer.IndexField(context.Background(), &sandboxv1.Sandbox{}, sandboxOwnerIndex, indexSandboxOwner); err != nil {
 			return err
 		}
-		builder.Owns(&sandboxv1.Sandbox{})
+		if err := indexer.IndexField(context.Background(), &agentsv1alpha1.Agent{}, runtimeClassIndex, indexRuntimeClass); err != nil {
+			return err
+		}
+		builder.Owns(&sandboxv1.Sandbox{}).
+			Watches(&nodev1.RuntimeClass{}, handler.EnqueueRequestsFromMapFunc(r.agentsForRuntimeClass))
 	}
 	return builder.Complete(r)
 }
