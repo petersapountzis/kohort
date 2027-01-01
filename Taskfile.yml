@@ -13,6 +13,10 @@ tasks:
   build:
     desc: Generate manifests and build the manager
     cmds: [make manifests build]
+  gateway:build:
+    desc: Build the standalone HTTPS and MCP gateway
+    cmds:
+      - go build -o bin/gateway ./cmd/gateway
   run:
     desc: Run the controller locally against kohort-kind
     cmds:
