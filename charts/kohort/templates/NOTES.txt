@@ -1,0 +1,5 @@
+Check controller availability with
+kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "kohort.name" . }}
+
+Inspect workloads with kubectl get agents,agentcards,agentruns -A.
+Before upgrading, apply the new CRDs separately. Helm retains them on uninstall.

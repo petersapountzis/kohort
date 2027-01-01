@@ -1,0 +1,16 @@
+image:
+  repository: kohort-controller
+  tag: dev
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+replicaCount: 1
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# Enable only when the cluster enforces the selected policies.
+networkPolicyEnabled: false
+ciliumEnabled: false

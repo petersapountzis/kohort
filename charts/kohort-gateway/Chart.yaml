@@ -1,0 +1,8 @@
+apiVersion: v2
+name: kohort-gateway
+description: HTTPS and MCP gateway for one Kohort workload namespace
+type: application
+version: 0.1.0-alpha.1
+home: https://github.com/petersapountzis/kohort
+sources:
+  - https://github.com/petersapountzis/kohort

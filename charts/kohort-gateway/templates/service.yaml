@@ -1,0 +1,35 @@
+{{- $name := include "kohort-gateway.name" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kohort-gateway.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "kohort-gateway.selector" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+{{- if not .Values.tls.existingSecret }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $name }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kohort-gateway.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  {{- if $old }}
+  {{- $old.data | toYaml | nindent 2 }}
+  {{- else }}
+  {{- $dns := printf "%s.%s.svc" $name .Release.Namespace }}
+  {{- $ca := genCA $dns 365 }}
+  {{- $cert := genSignedCert $dns nil (list $name $dns (printf "%s.cluster.local" $dns)) 365 $ca }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $cert.Cert | b64enc }}
+  tls.key: {{ $cert.Key | b64enc }}
+  {{- end }}
+{{- end }}

@@ -5,7 +5,7 @@ Deploy a kohort of agents from your own container images. Keep an HTTP
 service running or start a Job for each request. Publish skills for discovery
 and share security policies across agents.
 
-[Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway and MCP](docs/gateway.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
+[Helm controller](charts/kohort/README.md) · [Helm gateway](charts/kohort-gateway/README.md) · [Quickstart](docs/getting-started.md) · [API reference](docs/api.md) · [Gateway and MCP](docs/gateway.md) · [Security and networking](docs/security.md) · [Examples](examples/README.md)
 
 ## The API
 

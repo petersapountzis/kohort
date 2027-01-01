@@ -1,0 +1,8 @@
+apiVersion: v2
+name: kohort
+description: Kohort Kubernetes controller and custom resource definitions
+type: application
+version: 0.1.0-alpha.1
+home: https://github.com/petersapountzis/kohort
+sources:
+  - https://github.com/petersapountzis/kohort

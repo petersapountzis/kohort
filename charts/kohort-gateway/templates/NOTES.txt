@@ -1,0 +1,8 @@
+Serving Agents in {{ .Values.targetNamespace }} at
+https://{{ include "kohort-gateway.name" . }}.{{ .Release.Namespace }}.svc/mcp
+
+Grant callers the invoke verb on specific Agents. No callers are authorized by this chart.
+{{- if not .Values.tls.existingSecret }}
+Export only the public CA for clients. Replace the generated certificate within 365 days.
+kubectl -n {{ .Release.Namespace }} get secret {{ include "kohort-gateway.name" . }} -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+{{- end }}

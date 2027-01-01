@@ -1,0 +1,18 @@
+image:
+  repository: kohort-gateway
+  tag: dev
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+replicaCount: 1
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# Existing namespace containing Agents and callers.
+targetNamespace: ""
+tls:
+  # Empty generates a private certificate on first install.
+  existingSecret: ""
