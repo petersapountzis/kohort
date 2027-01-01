@@ -46,8 +46,8 @@ token mounting disabled. The gateway uses a separate token with the
 An Agent author can choose a Secret or ServiceAccount in the workload namespace
 by default. To restrict that choice, install the optional
 [credential policy and binding](../config/admission/agent-credentials.yaml)
-from this checkout. It requires Kubernetes 1.34+ for the CEL list operations
-and ships separately from the charts.
+from this checkout. With default API server settings, the CEL list operations
+require Kubernetes 1.35 or later. The policy ships separately from the charts.
 
 For each Agent creation or update in a protected namespace, the API server
 checks the **author's** custom `use` permission on the following names.
@@ -60,7 +60,9 @@ checks the **author's** custom `use` permission on the following names.
 An image-only edit rechecks all credentials. The policy skips the status
 subresource. It supports up to 26 distinct Secrets per Agent to stay within
 the [CEL authorization budget](https://kubernetes.io/docs/reference/using-api/cel/#resource-constraints).
-Repeated names count once. Larger sets are rejected.
+Repeated names count once toward that limit. Very large lists of repeated
+references can still exhaust the evaluation budget. In both cases the API
+server rejects the write.
 
 ### Grant an author access
 
@@ -93,13 +95,14 @@ ServiceAccount named `editor`, run the following from the repository root.
 kubectl apply -f reviewer-use.yaml
 kubectl -n engineering create rolebinding reviewer-use \
   --role=use-reviewer-credentials --serviceaccount=engineering:editor
-kubectl apply -f config/admission/agent-credentials.yaml
-kubectl label namespace engineering agents.kohort.dev/credential-policy=enforced
+kubectl apply -f config/admission/agent-credentials.yaml && \
+  kubectl label namespace engineering agents.kohort.dev/credential-policy=enforced
 ```
 
-Wait for policy and RBAC caches to converge. As the author, test an allowed
-Agent and a denied one with `kubectl create --dry-run=server` in a test
-namespace before rolling out the policy. Restrict writes to namespace
+Try this in a test namespace first. Wait for the policy and RBAC caches to
+converge. As the author, use `kubectl create --dry-run=server` to verify an
+allowed Agent succeeds and an unauthorized Secret returns a `Missing use
+permission` denial from this policy. Restrict writes to namespace
 labels, admission policies and bindings. Removing the namespace label
 turns off this check.
 
@@ -109,6 +112,7 @@ The custom `use` verb grants no direct Secret reads or writes. The controller
 and gateway need no Secret API access for this feature. Treat `use` plus
 Agent write access as sensitive as reading the credential because authors
 control the code that consumes it.
+
 Secret files are read-only. Give the token itself only the permissions the
 workload needs. A read-only file can contain a token with write access.
 
